@@ -1,19 +1,16 @@
 const BASE_URL = '/api'
 
-/**
- * PROVISÓRIO, espelha o guard do backend: não existe autenticação, o usuário é
- * fixo e vem do build. Trocar quando entrar login de verdade.
- */
-const USER_ID = import.meta.env.VITE_USER_ID as string
-
 async function apiFetch<T>(
   endpoint: string,
   options: RequestInit = {},
 ): Promise<T> {
   const url = `${BASE_URL}${endpoint}`
+  // Fora de componente não há hook: o Clerk carregado fica em `window.Clerk`.
+  // O getToken devolve do cache ou renova — o token do Clerk vive um minuto.
+  const token = await window.Clerk?.session?.getToken()
   const headers: Record<string, string> = {
     ...(options.headers as Record<string, string> | undefined),
-    'x-user-id': USER_ID,
+    ...(token && { Authorization: `Bearer ${token}` }),
   }
 
   if (options.body && typeof options.body === 'string') {
@@ -21,6 +18,13 @@ async function apiFetch<T>(
   }
 
   const res = await fetch(url, { ...options, headers })
+
+  // Sessão recusada pelo backend: encerra no Clerk e o RequireAuth mostra o
+  // login, em vez de deixar a tela mostrar "Erro 401".
+  if (res.status === 401) {
+    await window.Clerk?.signOut()
+    throw new Error('Sessão expirada')
+  }
 
   if (!res.ok) {
     const text = await res.text()

@@ -1,3 +1,5 @@
 allowBuilds:
+  # postinstall só imprime pedido de doação; vem com o @clerk/ui.
+  core-js: false
   esbuild: true
   msw: true

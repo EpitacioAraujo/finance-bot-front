@@ -1,6 +1,6 @@
 import { Fragment, useCallback, useEffect, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
-import { Check, CreditCard, Moon, Plus, Receipt, Scale, Sun, Undo2, X } from 'lucide-react'
+import { Check, CreditCard, LogOut, Moon, Plus, Receipt, Scale, Sun, Undo2, X } from 'lucide-react'
 import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
 import { MonthSelector } from '@/components/MonthSelector'
@@ -9,6 +9,7 @@ import { createBill, deleteBill, payBill, payConsolidated, updateBill } from '@/
 import { createTransaction, deleteTransaction, updateTransaction } from '@/api/transactions'
 import { createPaymentMethod, updatePaymentMethod } from '@/api/payment-methods'
 import { useTheme } from '@/hooks/use-theme'
+import { useClerk } from '@clerk/react'
 import type { MonthGroup, MonthLine, MonthOutput } from '@/types/month'
 import { PAYMENT_METHOD_KIND_LABELS, type PaymentMethodKind } from '@/types/payment-method'
 import { TransactionType } from '@/types/transaction'
@@ -67,6 +68,7 @@ const todayISO = () => {
  */
 export function MonthPage() {
   const { theme, toggle } = useTheme()
+  const { signOut } = useClerk()
   const [searchParams, setSearchParams] = useSearchParams()
   const competencia = searchParams.get('competencia') ?? competenciaAtual()
   const range = monthRange(competencia)
@@ -490,9 +492,14 @@ export function MonthPage() {
           month={competencia}
           onChange={(v) => setSearchParams(v ? { competencia: v } : {})}
         />
-        <Button variant="ghost" size="icon-sm" className="justify-self-end" onClick={toggle} aria-label="Alternar tema">
-          {theme === 'light' ? <Moon className="size-4" /> : <Sun className="size-4" />}
-        </Button>
+        <div className="flex items-center justify-self-end">
+          <Button variant="ghost" size="icon-sm" onClick={toggle} aria-label="Alternar tema">
+            {theme === 'light' ? <Moon className="size-4" /> : <Sun className="size-4" />}
+          </Button>
+          <Button variant="ghost" size="icon-sm" onClick={() => void signOut()} aria-label="Sair">
+            <LogOut className="size-4" />
+          </Button>
+        </div>
       </div>
       {month && (
         <p className="text-center text-xs text-muted-foreground tabular-nums lg:hidden">
