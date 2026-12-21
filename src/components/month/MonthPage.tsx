@@ -1,14 +1,15 @@
 import { Fragment, useCallback, useEffect, useState } from 'react'
-import { useSearchParams } from 'react-router-dom'
-import { Check, CreditCard, LogOut, Moon, Plus, Receipt, Scale, Sun, Undo2, X } from 'lucide-react'
+import { Link, useSearchParams } from 'react-router-dom'
+import { Check, CreditCard, LogOut, Shield, Moon, Plus, Receipt, Scale, Sun, Undo2, X } from 'lucide-react'
 import { toast } from 'sonner'
-import { Button } from '@/components/ui/button'
+import { Button, buttonVariants } from '@/components/ui/button'
 import { MonthSelector } from '@/components/MonthSelector'
 import { getMonth } from '@/api/month'
 import { createBill, deleteBill, payBill, payConsolidated, updateBill } from '@/api/bills'
 import { createTransaction, deleteTransaction, updateTransaction } from '@/api/transactions'
 import { createPaymentMethod, updatePaymentMethod } from '@/api/payment-methods'
 import { useTheme } from '@/hooks/use-theme'
+import { useMe } from '@/hooks/use-me'
 import { useClerk } from '@clerk/react'
 import type { MonthGroup, MonthLine, MonthOutput } from '@/types/month'
 import { PAYMENT_METHOD_KIND_LABELS, type PaymentMethodKind } from '@/types/payment-method'
@@ -69,6 +70,7 @@ const todayISO = () => {
 export function MonthPage() {
   const { theme, toggle } = useTheme()
   const { signOut } = useClerk()
+  const me = useMe()
   const [searchParams, setSearchParams] = useSearchParams()
   const competencia = searchParams.get('competencia') ?? competenciaAtual()
   const range = monthRange(competencia)
@@ -493,6 +495,11 @@ export function MonthPage() {
           onChange={(v) => setSearchParams(v ? { competencia: v } : {})}
         />
         <div className="flex items-center justify-self-end">
+          {me && me.role !== 'user' && (
+            <Link to="/admin" className={buttonVariants({ variant: 'ghost', size: 'icon-sm' })} aria-label="Admin">
+              <Shield className="size-4" />
+            </Link>
+          )}
           <Button variant="ghost" size="icon-sm" onClick={toggle} aria-label="Alternar tema">
             {theme === 'light' ? <Moon className="size-4" /> : <Sun className="size-4" />}
           </Button>

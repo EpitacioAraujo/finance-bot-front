@@ -1,0 +1,144 @@
+import { useCallback, useEffect, useState } from 'react'
+import { Link } from 'react-router-dom'
+import { ArrowLeft, Plus } from 'lucide-react'
+import { toast } from 'sonner'
+import { Button, buttonVariants } from '@/components/ui/button'
+import { FormModal, type FormSpec } from '@/components/month/SheetCells'
+import { createAdminUser, listAdminUsers, setUserActive, setUserRole } from '@/api/users'
+import { useMe } from '@/hooks/use-me'
+import type { AdminUser, Role } from '@/types/user'
+
+const ROLE_LABEL: Record<Role, string> = {
+  user: 'Usuário',
+  admin: 'Admin',
+  super_admin: 'Super admin',
+}
+
+const dateTime = (iso: string | null) =>
+  iso ? new Date(iso).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' }) : '—'
+
+/**
+ * Usuários do banco com o que o Clerk sabe deles. Os controles seguem as
+ * mesmas regras do backend — esconder aqui é conforto, quem barra é a API.
+ */
+export function AdminUsersPage() {
+  const me = useMe()
+  const [users, setUsers] = useState<AdminUser[] | null>(null)
+  const [error, setError] = useState<string | null>(null)
+  const [form, setForm] = useState<FormSpec | null>(null)
+
+  const load = useCallback(() => {
+    listAdminUsers()
+      .then(setUsers)
+      .catch((err: Error) => setError(err.message))
+  }, [])
+  useEffect(load, [load])
+
+  const run = async (action: Promise<unknown>) => {
+    try {
+      await action
+      load()
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Não deu para salvar')
+    }
+  }
+
+  // Super admin mexe em todos menos em si; admin só em quem é usuário comum.
+  const canEdit = (user: AdminUser) =>
+    !!me &&
+    user.id !== me.id &&
+    user.role !== 'super_admin' &&
+    (me.role === 'super_admin' || user.role === 'user')
+
+  const openCreate = () =>
+    setForm({
+      title: 'Novo usuário',
+      message: 'A pessoa entra com o Google, ou cria a senha em "Esqueci a senha".',
+      fields: [
+        { key: 'name', label: 'Nome' },
+        { key: 'email', label: 'E-mail' },
+        { key: 'phone', label: 'Telefone (com 55 e DDD)', inputMode: 'numeric' },
+      ],
+      submitLabel: 'Criar',
+      onSubmit: async (values) => {
+        await createAdminUser({ name: values.name, email: values.email, phone: values.phone })
+        load()
+      },
+    })
+
+  return (
+    <div className="flex flex-col gap-4">
+      <header className="flex items-center justify-between gap-2">
+        <div className="flex items-center gap-2">
+          <Link to="/" className={buttonVariants({ variant: 'ghost', size: 'icon-sm' })} aria-label="Voltar">
+            <ArrowLeft className="size-4" />
+          </Link>
+          <h1 className="text-lg font-semibold">Usuários</h1>
+        </div>
+        <Button size="sm" onClick={openCreate}>
+          <Plus className="size-4" /> Novo usuário
+        </Button>
+      </header>
+
+      {error && <p className="text-sm text-destructive">{error}</p>}
+      {!users && !error && <p className="text-sm text-muted-foreground">Carregando…</p>}
+
+      {users && (
+        <div className="overflow-x-auto rounded-lg border border-border">
+          <table className="w-full text-sm">
+            <thead className="bg-muted/50 text-left text-xs text-muted-foreground">
+              <tr>
+                <th className="px-3 py-2 font-medium">Nome</th>
+                <th className="px-3 py-2 font-medium">Telefone</th>
+                <th className="px-3 py-2 font-medium">E-mail</th>
+                <th className="px-3 py-2 font-medium">Papel</th>
+                <th className="px-3 py-2 font-medium">Último login</th>
+                <th className="px-3 py-2 font-medium">Ativo</th>
+              </tr>
+            </thead>
+            <tbody>
+              {users.map((user) => (
+                <tr key={user.id} className="border-t border-border">
+                  <td className="px-3 py-2">{user.name}</td>
+                  <td className="px-3 py-2 tabular-nums">{user.phone}</td>
+                  <td className="px-3 py-2">{user.email ?? '—'}</td>
+                  <td className="px-3 py-2">
+                    {me?.role === 'super_admin' && canEdit(user) ? (
+                      <select
+                        className="h-7 rounded-md border border-input bg-background px-2 text-sm"
+                        value={user.role}
+                        onChange={(e) =>
+                          run(setUserRole(user.id, e.target.value as 'user' | 'admin'))
+                        }
+                      >
+                        <option value="user">{ROLE_LABEL.user}</option>
+                        <option value="admin">{ROLE_LABEL.admin}</option>
+                      </select>
+                    ) : (
+                      ROLE_LABEL[user.role]
+                    )}
+                  </td>
+                  <td className="px-3 py-2 tabular-nums">{dateTime(user.lastSignInAt)}</td>
+                  <td className="px-3 py-2">
+                    <input
+                      type="checkbox"
+                      className="size-4 accent-primary"
+                      checked={user.active}
+                      disabled={!canEdit(user)}
+                      aria-label={user.active ? 'Desativar' : 'Ativar'}
+                      onChange={(e) =>
+                        run(setUserActive(user.id, e.target.checked))
+                      }
+                    />
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+
+      {form && <FormModal key={form.title} spec={form} onClose={() => setForm(null)} />}
+    </div>
+  )
+}

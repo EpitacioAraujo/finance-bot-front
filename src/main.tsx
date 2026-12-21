@@ -9,6 +9,7 @@ import { AppLayout } from './components/layout/AppLayout'
 import { RequireAuth } from './components/layout/RequireAuth'
 import { ThemeProvider } from './hooks/use-theme'
 import { MonthPage } from './components/month/MonthPage'
+import { AdminUsersPage } from './components/admin/AdminUsersPage'
 import './index.css'
 
 createRoot(document.getElementById('root')!).render(
@@ -33,7 +34,8 @@ createRoot(document.getElementById('root')!).render(
               }
             >
               <Route index element={<MonthPage />} />
-              {/* A aplicação é uma tela só: link velho cai nela em vez de tela branca. */}
+              <Route path="admin" element={<AdminUsersPage />} />
+              {/* Rota desconhecida cai na tela do mês em vez de tela branca. */}
               <Route path="*" element={<Navigate to="/" replace />} />
             </Route>
           </Routes>
