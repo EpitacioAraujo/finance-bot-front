@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { sendAudio, type ChatReply } from '@/api/chat'
+import { FINANCE_CHANGED } from '@/lib/events'
 
 export type VoiceState = 'idle' | 'recording' | 'sending' | 'denied' | 'error'
 
@@ -98,6 +99,8 @@ export function useRecorder() {
         .then((data) => {
           setReply(data)
           setState('idle')
+          // O assistente pode ter gravado algo: a tela do mês recarrega.
+          window.dispatchEvent(new Event(FINANCE_CHANGED))
           const audio = new Audio(`data:audio/mpeg;base64,${data.audio}`)
           playing.current = audio
           // ponytail: se o navegador barrar o autoplay, o texto fica na tela.

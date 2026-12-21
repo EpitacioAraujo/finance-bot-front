@@ -1,49 +1,64 @@
 import type { PaymentMethodKind } from './payment-method'
+import type { TransactionType } from './transaction'
+
+/** Linha dentro do cartão. Sem status: quem quita é a fatura. */
+export interface CardItem {
+  key: string
+  description: string
+  date: string
+  amount: number
+  /** `recurring`: conta recorrente no cartão, cobrada ou só prevista. */
+  kind: 'purchase' | 'recurring'
+  /** '8/10' em parcela. */
+  tranche: string | null
+  transactionId: string | null
+  billId: string | null
+}
+
+export interface CardGroup {
+  paymentMethod: { id: string; description: string }
+  /** Null = fatura que ainda não existe no banco. */
+  cycleId: string | null
+  startDate: string
+  endDate: string
+  dueDate: string
+  status: 'open' | 'closed' | 'paid'
+  total: number
+  items: CardItem[]
+}
 
 export interface MonthLine {
   key: string
   description: string
   date: string
   amount: number
+  type: TransactionType
   status: 'paid' | 'pending'
   billId: string | null
   transactionId: string | null
   paymentMethod: string
   /** '8/10' em parcela. */
   tranche: string | null
-  /** Só na linha de fatura: o ciclo que o Pagar fecha. */
-  cycleId: string | null
   /** Só nas contas pagas. */
   paidDate: string | null
 }
 
-/** Previsto e efetivo têm as mesmas linhas; o que não se aplica vem 0. */
 export interface MonthTotals {
   income: number
-  bills: number
-  recurring: number
-  entries: number
-  invoices: number
   expense: number
   balance: number
-}
-
-export interface MonthGroup {
-  paymentMethod: { id: string; description: string; kind: PaymentMethodKind }
-  /** Soma dos lançamentos. */
-  total: number
-  /** Soma das recorrências cobradas nesta forma. */
-  recurring: number
-  /** Só cartão: a janela do ciclo que abre no mês. */
-  invoice: { startDate: string; endDate: string; dueDate: string } | null
-  items: MonthLine[]
+  /** Saldo de cada seção: receita positiva, despesa negativa. */
+  breakdown: { bills: number; cards: number; entries: number }
 }
 
 /** Espelha o `MonthOutput` do backend (`GET /month`). */
 export interface MonthOutput {
+  /** A fatura do ciclo que abre no mês, um por cartão. */
+  cards: CardGroup[]
+  /** Contas fora do cartão, pendentes primeiro. */
+  bills: MonthLine[]
+  /** Avulsos fora do cartão. */
+  entries: MonthLine[]
+  paymentMethods: { id: string; description: string; kind: PaymentMethodKind }[]
   totals: { planned: MonthTotals; actual: MonthTotals }
-  /** `payable` inclui a fatura do ciclo anterior de cada cartão. */
-  bills: { payable: MonthLine[]; receivable: MonthLine[] }
-  recurring: MonthLine[]
-  groups: MonthGroup[]
 }

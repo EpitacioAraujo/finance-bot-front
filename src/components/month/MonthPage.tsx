@@ -1,21 +1,22 @@
 import { Fragment, useCallback, useEffect, useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
-import { Check, CreditCard, LogOut, Shield, Moon, Plus, Receipt, Scale, Sun, Undo2, X } from 'lucide-react'
+import { Check, ChevronRight, List, LogOut, Shield, Moon, Plus, Scale, Sun, Undo2, X } from 'lucide-react'
 import { toast } from 'sonner'
 import { Button, buttonVariants } from '@/components/ui/button'
 import { MonthSelector } from '@/components/MonthSelector'
 import { getMonth } from '@/api/month'
-import { createBill, deleteBill, payBill, payConsolidated, updateBill } from '@/api/bills'
+import { createBill, deleteBill, payBill, updateBill } from '@/api/bills'
 import { createTransaction, deleteTransaction, updateTransaction } from '@/api/transactions'
-import { createPaymentMethod, updatePaymentMethod } from '@/api/payment-methods'
+import { createPaymentMethod } from '@/api/payment-methods'
 import { useTheme } from '@/hooks/use-theme'
 import { useMe } from '@/hooks/use-me'
 import { useClerk } from '@clerk/react'
-import type { MonthGroup, MonthLine, MonthOutput } from '@/types/month'
+import type { CardGroup, CardItem, MonthLine, MonthOutput } from '@/types/month'
 import { PAYMENT_METHOD_KIND_LABELS, type PaymentMethodKind } from '@/types/payment-method'
 import { TransactionType } from '@/types/transaction'
 import { competenciaAtual, formatCurrency, monthRange, shortDate } from '@/lib/format'
 import { cn } from '@/lib/utils'
+import { FINANCE_CHANGED } from '@/lib/events'
 import { Cell, FormModal, type FormSpec } from './SheetCells'
 
 /** Pix primeiro: é o padrão do select de nova forma de pagamento. */
@@ -25,17 +26,14 @@ const KIND_ORDER: PaymentMethodKind[] = ['pix', 'credit', 'debit', 'cash', 'tran
 const ACTIONS = {
   pay: { verb: 'Pagar', done: 'pago', undo: 'o pagamento', back: 'a conta volta a ficar pendente' },
   receive: { verb: 'Receber', done: 'recebido', undo: 'o recebimento', back: 'a conta volta a ficar pendente' },
-  // Recorrência: lançar registra a cobrança no cartão, e é ela que cria a fatura.
-  launch: { verb: 'Lançar', done: 'lançado', undo: 'o lançamento', back: 'a recorrência volta a ficar prevista' },
 } as const
 type LineAction = keyof typeof ACTIONS
 
-/** Abaixo de `lg` a tela vira abas: os três cards não cabem lado a lado. */
+/** Abaixo de `lg` a tela vira abas: lista e balanço não cabem lado a lado. */
 const MOBILE = '(max-width: 1023px)'
 
 const TABS = [
-  ['bills', 'Contas', Receipt],
-  ['entries', 'Lançamentos', CreditCard],
+  ['list', 'Lista', List],
   ['balance', 'Balanço', Scale],
 ] as const
 type Tab = (typeof TABS)[number][0]
@@ -58,11 +56,32 @@ const todayISO = () => {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
 }
 
+const STATUS_LABEL: Record<CardGroup['status'], string> = {
+  open: 'aberta',
+  closed: 'fechada',
+  paid: 'paga',
+}
+
+/** A linha do cartão no formato das outras: o mesmo `row` edita e remove. */
+const cardLine = (item: CardItem, card: CardGroup): MonthLine => ({
+  key: item.key,
+  description: item.description,
+  date: item.date,
+  amount: item.amount,
+  type: TransactionType.Expense,
+  status: item.transactionId ? 'paid' : 'pending',
+  billId: item.billId,
+  transactionId: item.transactionId,
+  paymentMethod: card.paymentMethod.description,
+  tranche: item.tranche,
+  paidDate: null,
+})
+
 /**
- * A aplicação inteira, no formato da planilha: contas e recorrências à
- * esquerda, lançamentos agrupados pela forma de pagamento no meio, balanço à
- * direita. Descrição e valor se editam na própria célula; criar e pagar abrem
- * um modal.
+ * A tela do mês: uma lista (2/3) e o balanço (1/3). A lista vem em três partes
+ * — cartões, contas, avulsos. Cada cartão é a fatura do ciclo que abre no mês,
+ * e abre para mostrar compras, parcelas e recorrências. Descrição e valor se
+ * editam na própria célula; criar e pagar abrem um modal.
  *
  * Conta e lançamento são coisas diferentes por trás: na conta o valor é o
  * previsto de todo mês; o do mês nasce no pagamento.
@@ -78,9 +97,11 @@ export function MonthPage() {
   const [month, setMonth] = useState<MonthOutput | null>(null)
   const [form, setForm] = useState<FormSpec | null>(null)
   const mobile = useMobile()
-  const [tab, setTab] = useState<Tab>('bills')
+  const [tab, setTab] = useState<Tab>('list')
   // Balanço no celular: uma coluna por vez. 0 = previsto, 1 = efetivo.
   const [balanceView, setBalanceView] = useState<0 | 1>(0)
+  // Cartões começam fechados: a lista mostra o total, e abre quem quer o detalhe.
+  const [expanded, setExpanded] = useState<Set<string>>(new Set())
 
   const load = useCallback(() => {
     getMonth(monthRange(competencia))
@@ -89,6 +110,12 @@ export function MonthPage() {
   }, [competencia])
 
   useEffect(load, [load])
+
+  // O assistente de voz grava por fora desta tela: a resposta dele recarrega o mês.
+  useEffect(() => {
+    window.addEventListener(FINANCE_CHANGED, load)
+    return () => window.removeEventListener(FINANCE_CHANGED, load)
+  }, [load])
 
   /** Toda escrita recarrega o mês: os totais saem do backend, não daqui. */
   const run = async (write: Promise<unknown>) => {
@@ -101,11 +128,20 @@ export function MonthPage() {
   const defaultDate = (start: string) => (today >= range.from && today <= range.to ? today : start)
 
   const methodOptions = (credit: boolean) =>
-    (month?.groups ?? [])
-      .filter((group) => (group.paymentMethod.kind === 'credit') === credit)
-      .map((group) => ({ value: group.paymentMethod.id, label: group.paymentMethod.description }))
+    (month?.paymentMethods ?? [])
+      .filter((method) => (method.kind === 'credit') === credit)
+      .map((method) => ({ value: method.id, label: method.description }))
   const cashMethods = methodOptions(false)
   const creditMethods = methodOptions(true)
+  const kindOf = (id: string) => month?.paymentMethods.find((method) => method.id === id)?.kind
+
+  const toggleCard = (id: string) =>
+    setExpanded((current) => {
+      const next = new Set(current)
+      if (next.has(id)) next.delete(id)
+      else next.add(id)
+      return next
+    })
 
   const newBill = () =>
     setForm({
@@ -138,7 +174,7 @@ export function MonthPage() {
         ),
     })
 
-  const newRecurring = () =>
+  const newRecurring = (cardId?: string) =>
     setForm({
       title: 'Nova recorrência',
       message: 'Cobrança que cai sozinha no cartão todo mês (academia, streaming…).',
@@ -146,7 +182,7 @@ export function MonthPage() {
         { key: 'description', label: 'Descrição' },
         { key: 'day', label: 'Dia da cobrança', half: true, initial: '10', inputMode: 'numeric' },
         { key: 'amount', label: 'Valor', half: true, type: 'money' },
-        { key: 'paymentMethodId', label: 'Cartão', options: creditMethods },
+        { key: 'paymentMethodId', label: 'Cartão', options: creditMethods, initial: cardId },
       ],
       onSubmit: (v) =>
         run(
@@ -161,34 +197,51 @@ export function MonthPage() {
         ),
     })
 
-  const newEntry = (g: MonthGroup) =>
+  /** Sem cartão escolhido, o lançamento pergunta a forma; parcelas só no crédito. */
+  const newEntry = (card?: CardGroup) =>
     setForm({
-      title: `Novo lançamento · ${g.paymentMethod.description}`,
+      title: card ? `Novo gasto · ${card.paymentMethod.description}` : 'Novo gasto',
       fields: [
         { key: 'description', label: 'Descrição' },
-        { key: 'date', label: 'Data', type: 'date', half: true, initial: defaultDate(g.invoice?.startDate ?? range.from) },
+        { key: 'date', label: 'Data', type: 'date', half: true, initial: defaultDate(card?.startDate ?? range.from) },
         { key: 'amount', label: 'Valor total', half: true, type: 'money' },
-        ...(g.paymentMethod.kind === 'credit'
-          ? [{ key: 'installments', label: 'Parcelas', half: true, initial: '1', inputMode: 'numeric' as const }]
-          : []),
+        ...(card
+          ? []
+          : [
+              {
+                key: 'paymentMethodId',
+                label: 'Forma de pagamento',
+                options: [...cashMethods, ...creditMethods],
+              },
+            ]),
+        {
+          key: 'installments',
+          label: 'Parcelas',
+          half: true,
+          initial: '1',
+          inputMode: 'numeric' as const,
+          hidden: (v: Record<string, string>) => !card && kindOf(v.paymentMethodId) !== 'credit',
+        },
       ],
-      onSubmit: (v) =>
-        run(
+      onSubmit: (v) => {
+        const paymentMethodId = card?.paymentMethod.id ?? v.paymentMethodId
+        return run(
           createTransaction({
             description: v.description,
             amount: Number(v.amount),
             type: TransactionType.Expense,
-            paymentMethodId: g.paymentMethod.id,
+            paymentMethodId,
             date: v.date,
-            installments: Number(v.installments) || undefined,
+            installments: kindOf(paymentMethodId) === 'credit' ? Number(v.installments) || undefined : undefined,
           }),
-        ),
+        )
+      },
     })
 
   const newMethod = () =>
     setForm({
       title: 'Nova forma de pagamento',
-      message: 'Os lançamentos ficam agrupados por ela.',
+      message: 'Cartão de crédito vira um grupo na lista; as outras formas aparecem nos avulsos.',
       fields: [
         { key: 'description', label: 'Nome (ex.: Nubank PF)' },
         {
@@ -209,51 +262,33 @@ export function MonthPage() {
         ),
     })
 
-  /** O valor do mês pode vir diferente do previsto; na fatura só se confirma o total. */
+  /** O valor do mês pode vir diferente do previsto: o pagamento grava o real. */
   const pay = (line: MonthLine, action: LineAction) => {
     const { verb } = ACTIONS[action]
-    setForm(
-      line.cycleId
-        ? {
-            title: `Pagar ${line.description}`,
-            message: (
-              <>
-                Quita a fatura inteira:{' '}
-                <span className="font-semibold text-foreground">{formatCurrency(line.amount)}</span>
-              </>
-            ),
-            fields: [],
-            submitLabel: 'Pagar',
-            onSubmit: () => run(payConsolidated(line.cycleId!)),
-          }
-        : {
-            title: `${verb} ${line.description}`,
-            fields: [
-              { key: 'amount', label: 'Valor', half: true, type: 'money', initial: String(line.amount) },
-              // A cobrança da recorrência cai no dia dela; o pagamento, hoje.
-              { key: 'date', label: 'Data', type: 'date', half: true, initial: action === 'launch' ? line.date : today },
-              {
-                hidden: () => action === 'launch',
-                key: 'paymentMethod',
-                label: 'Forma de pagamento',
-                initial: line.paymentMethod,
-                // O backend recebe o nome aqui; mandado só quando trocou.
-                options: cashMethods.map((option) => ({ value: option.label, label: option.label })),
-              },
-            ],
-            submitLabel: verb,
-            onSubmit: (v) =>
-              run(
-                payBill(line.billId!, {
-                  amount: Number(v.amount),
-                  date: v.date,
-                  occurrenceDate: line.date,
-                  paymentMethod:
-                    action !== 'launch' && v.paymentMethod !== line.paymentMethod ? v.paymentMethod : undefined,
-                }),
-              ),
-          },
-    )
+    setForm({
+      title: `${verb} ${line.description}`,
+      fields: [
+        { key: 'amount', label: 'Valor', half: true, type: 'money', initial: String(line.amount) },
+        { key: 'date', label: 'Data', type: 'date', half: true, initial: today },
+        {
+          key: 'paymentMethod',
+          label: 'Forma de pagamento',
+          initial: line.paymentMethod,
+          // O backend recebe o nome aqui; mandado só quando trocou.
+          options: cashMethods.map((option) => ({ value: option.label, label: option.label })),
+        },
+      ],
+      submitLabel: verb,
+      onSubmit: (v) =>
+        run(
+          payBill(line.billId!, {
+            amount: Number(v.amount),
+            date: v.date,
+            occurrenceDate: line.date,
+            paymentMethod: v.paymentMethod !== line.paymentMethod ? v.paymentMethod : undefined,
+          }),
+        ),
+    })
   }
 
   const addButton = (label: string, onClick: () => void, text?: string) => (
@@ -266,13 +301,12 @@ export function MonthPage() {
 
   /**
    * Uma linha. `bill` é conta recorrente: descrição e valor editam o cadastro
-   * (ou o pagamento, se já feito). `kind` põe o botão Pagar/Receber/Lançar;
-   * linha com botão e sem conta por trás é a fatura, só leitura. `meta` é o
-   * texto miúdo embaixo da descrição (ex.: "dia 10 · Nu PF").
+   * (ou o pagamento, se já feito). `kind` põe o botão Pagar/Receber; sem ele a
+   * linha não tem status próprio (avulso, ou item de cartão). `meta` é o texto
+   * miúdo embaixo da descrição.
    */
   const row = (line: MonthLine, kind: LineAction | null, meta?: string) => {
     const bill = line.billId !== null && (kind !== null || line.transactionId === null)
-    const invoice = kind !== null && line.billId === null
     const pending = line.status === 'pending'
     const sub = meta ?? (line.tranche ? `parcela ${line.tranche}` : kind === null && !line.transactionId ? 'previsto' : null)
 
@@ -284,7 +318,7 @@ export function MonthPage() {
       )
 
     // Parcela mostra a tranche, mas o valor gravado é o da compra inteira.
-    const saveAmount = line.tranche || invoice
+    const saveAmount = line.tranche
       ? undefined
       : (amount: string) =>
           run(
@@ -343,32 +377,27 @@ export function MonthPage() {
         },
       })
 
-    // Pendente: o botão. Feito: quando, e desfazer (fatura fechada não reabre).
+    // Pendente: o botão. Feito: quando, e desfazer.
     const action = !words ? null : pending ? (
-      // Botão desabilitado não dispara hover: a dica fica no envoltório.
-      <span title={invoice && !line.cycleId ? 'Lance as recorrências desta fatura primeiro' : undefined}>
-        <Button
-          variant="outline"
-          size="xs"
-          className="w-20 lg:w-24"
-          // Fatura sem ciclo é só previsão: ainda não há o que fechar.
-          disabled={invoice && !line.cycleId}
-          onClick={(e) => {
-            e.stopPropagation()
-            pay(line, kind!)
-          }}
-        >
-          {words.verb}
-        </Button>
-      </span>
+      <Button
+        variant="outline"
+        size="xs"
+        className="w-20 lg:w-24"
+        onClick={(e) => {
+          e.stopPropagation()
+          pay(line, kind!)
+        }}
+      >
+        {words.verb}
+      </Button>
     ) : (
       <span
         className="flex items-center justify-end gap-1 whitespace-nowrap text-xs text-green-600 lg:w-24 dark:text-green-400"
-        title={invoice ? 'Fatura paga' : `${words.done} em ${shortDate(line.paidDate ?? line.date)}`}
+        title={`${words.done} em ${shortDate(line.paidDate ?? line.date)}`}
       >
         <Check className="size-3.5" />
-        {invoice ? 'paga' : shortDate(line.paidDate ?? line.date)}
-        {!invoice && !mobile && (
+        {shortDate(line.paidDate ?? line.date)}
+        {!mobile && (
           <button
             aria-label={`Desfazer ${words.undo} de ${line.description}`}
             title={`Desfazer ${words.undo}`}
@@ -384,11 +413,11 @@ export function MonthPage() {
     return (
       <div
         key={line.key}
-        className={cn('flex min-h-11 items-center gap-2 py-1.5', mobile && !invoice && 'active:bg-muted/50')}
-        onClick={mobile && !invoice ? openMenu : undefined}
+        className={cn('flex min-h-11 items-center gap-2 py-1.5', mobile && 'active:bg-muted/50')}
+        onClick={mobile ? openMenu : undefined}
       >
         <div className="min-w-0 flex-1">
-          <Cell value={line.description} onSave={mobile || invoice ? undefined : saveDescription} wrap />
+          <Cell value={line.description} onSave={mobile ? undefined : saveDescription} wrap />
           {sub && <div className="break-words px-1.5 text-xs text-muted-foreground">{sub}</div>}
         </div>
         {/* Celular: valor em cima, botão ou selo embaixo, tudo à direita. */}
@@ -398,74 +427,101 @@ export function MonthPage() {
             money
             onSave={mobile ? undefined : saveAmount}
             hint={bill && pending ? 'Valor previsto de todos os meses' : undefined}
-            className={cn('lg:w-28', invoice && 'text-muted-foreground')}
+            className={cn('lg:w-28', line.type === TransactionType.Income && 'text-income')}
           />
           {action}
         </div>
-        {!mobile &&
-          (invoice ? (
-            <span className="w-4" />
-          ) : (
-            <button
-              aria-label={`Remover ${line.description}`}
-              title="Remover"
-              className="w-4 text-muted-foreground/40 hover:text-red-500"
-              onClick={remove}
-            >
-              <X className="size-3.5" />
-            </button>
-          ))}
+        {!mobile && (
+          <button
+            aria-label={`Remover ${line.description}`}
+            title="Remover"
+            className="w-4 text-muted-foreground/40 hover:text-red-500"
+            onClick={remove}
+          >
+            <X className="size-3.5" />
+          </button>
+        )}
       </div>
     )
   }
 
-  /** `empty` nulo: lista vazia não mostra nada (cartão sem compras no celular). */
-  const list = (lines: React.ReactNode[], empty: string | null) =>
+  const list = (lines: React.ReactNode[], empty: string) =>
     lines.length === 0 ? (
-      empty && <p className="px-1.5 py-2 text-xs text-muted-foreground">{empty}</p>
+      <p className="px-1.5 py-2 text-xs text-muted-foreground">{empty}</p>
     ) : (
       <div className="divide-y divide-border/60">{lines}</div>
     )
 
-  const block = (title: string, total: number | null, action: React.ReactNode, children: React.ReactNode) => (
+  const block = (title: string, action: React.ReactNode, children: React.ReactNode) => (
     <section className="flex min-w-0 flex-col gap-2 rounded-xl border border-border bg-card p-4 text-sm shadow-sm">
-      <div className="flex items-center gap-2 pb-1">
+      <div className="flex flex-wrap items-center gap-2 pb-1">
         <h2 className="flex-1 text-base font-semibold">{title}</h2>
-        {total !== null && <span className="font-semibold tabular-nums">{formatCurrency(total)}</span>}
         {action}
       </div>
       {children}
     </section>
   )
 
-  const heading = (title: React.ReactNode, total: number, action?: React.ReactNode) => (
-    <div className="flex items-center gap-2 border-b border-border pb-1.5 pt-2">
-      <div className="min-w-0 flex-1 font-medium">{title}</div>
-      <span className="font-medium tabular-nums">{formatCurrency(total)}</span>
+  const heading = (title: React.ReactNode, total: number | null, action?: React.ReactNode) => (
+    <div className="flex items-center gap-2 border-b border-border pb-1.5 pt-3">
+      <div className="min-w-0 flex-1 text-xs font-semibold uppercase tracking-wide text-muted-foreground">{title}</div>
+      {total !== null && <span className="font-medium tabular-nums">{formatCurrency(total)}</span>}
       {action}
     </div>
   )
 
-  const group = (g: MonthGroup) => (
-    <div key={g.paymentMethod.id} className="flex flex-col">
-      {heading(
-        <div className="flex min-w-0 flex-col">
-          <Cell
-            value={g.paymentMethod.description}
-            onSave={(description) => run(updatePaymentMethod(g.paymentMethod.id, { description }))}
-          />
-          {g.invoice && (
-            <span className="px-1.5 text-xs font-normal text-muted-foreground tabular-nums">
-              {shortDate(g.invoice.startDate)} a {shortDate(g.invoice.endDate)} · vence {shortDate(g.invoice.dueDate)}
+  const card = (c: CardGroup) => {
+    const open = expanded.has(c.paymentMethod.id)
+    return (
+      <div key={c.paymentMethod.id} className="flex flex-col">
+        <div className="flex min-h-11 items-center gap-2 py-1.5">
+          <button
+            className="flex min-w-0 flex-1 items-center gap-1.5 text-left"
+            aria-expanded={open}
+            onClick={() => toggleCard(c.paymentMethod.id)}
+          >
+            <ChevronRight className={cn('size-4 shrink-0 text-muted-foreground transition-transform', open && 'rotate-90')} />
+            <span className="flex min-w-0 flex-col">
+              <span className="truncate font-medium">{c.paymentMethod.description}</span>
+              <span className="text-xs text-muted-foreground tabular-nums">
+                {shortDate(c.startDate)} a {shortDate(c.endDate)} · vence {shortDate(c.dueDate)}
+              </span>
             </span>
-          )}
-        </div>,
-        g.total,
-        addButton(`Novo lançamento em ${g.paymentMethod.description}`, () => newEntry(g)),
-      )}
-      {list(g.items.map((line) => row(line, null)), mobile ? null : 'Nenhum lançamento neste mês.')}
-    </div>
-  )
+          </button>
+          <span
+            className={cn(
+              'rounded-full px-2 py-0.5 text-xs',
+              c.status === 'paid'
+                ? 'bg-green-500/10 text-green-600 dark:text-green-400'
+                : c.status === 'closed'
+                  ? 'bg-amber-500/10 text-amber-600 dark:text-amber-400'
+                  : 'bg-muted text-muted-foreground',
+            )}
+          >
+            {STATUS_LABEL[c.status]}
+          </span>
+          <span className="w-28 text-right font-medium tabular-nums">{formatCurrency(c.total)}</span>
+          {addButton(`Novo gasto em ${c.paymentMethod.description}`, () => newEntry(c))}
+        </div>
+        {open && (
+          <div className="ml-5 border-l border-border pl-3">
+            {list(
+              c.items.map((item) => row(cardLine(item, c), null, item.kind === 'recurring' ? recurringMeta(item) : undefined)),
+              'Nada nesta fatura.',
+            )}
+            <div className="py-1">
+              <Button variant="ghost" size="xs" onClick={() => newRecurring(c.paymentMethod.id)}>
+                <Plus className="size-3.5" /> Recorrência
+              </Button>
+            </div>
+          </div>
+        )}
+      </div>
+    )
+  }
+
+  const recurringMeta = (item: CardItem) =>
+    `recorrente · dia ${item.date.slice(8, 10)}${item.transactionId ? '' : ' · previsto'}`
 
   /** Uma linha do balanço: rótulo, previsto e efetivo. `null` = não se aplica. */
   const line3 = (
@@ -531,72 +587,48 @@ export function MonthPage() {
   return (
     <div className="flex flex-col gap-5 max-lg:pb-20">
       {header}
-        <div className="grid items-start gap-5 lg:grid-cols-3">
-          <div className={cn('flex min-w-0 flex-col gap-5', onTab('bills'))}>
-            {block(
-              'Contas',
-              null,
-              cashMethods.length > 0 && addButton('Nova conta', newBill, 'Conta'),
-              <>
-                {cashMethods.length === 0 && (
-                  <p className="text-xs text-muted-foreground">
-                    Conta se paga por pix, débito…: crie uma forma de pagamento em Lançamentos.
-                  </p>
-                )}
-                {heading('A pagar', month.totals.planned.bills)}
-                {list(
-                  month.bills.payable.map((line) => row(line, 'pay')),
-                  'Nenhuma conta a pagar.',
-                )}
-                {heading('A receber', month.totals.planned.income)}
-                {list(
-                  month.bills.receivable.map((line) =>
-                    row(line, line.billId !== null ? 'receive' : null),
-                  ),
-                  'Nenhuma conta a receber.',
-                )}
-              </>,
-            )}
-
-            {block(
-              'Recorrências',
-              month.totals.planned.recurring,
-              creditMethods.length > 0 && addButton('Nova recorrência', newRecurring, 'Recorrência'),
-              creditMethods.length === 0 ? (
-                <p className="text-xs text-muted-foreground">
-                  Recorrência cai num cartão: crie um cartão de crédito em Lançamentos.
-                </p>
-              ) : (
-                list(
-                  month.recurring.map((line) =>
-                    row(line, 'launch', `dia ${line.date.slice(8, 10)} · ${line.paymentMethod}`),
-                  ),
-                  'Nenhuma recorrência.',
-                )
-              ),
-            )}
-          </div>
-
-          <div className={cn('min-w-0', onTab('entries'))}>
+      <div className="grid items-start gap-5 lg:grid-cols-3">
+        <div className={cn('min-w-0 lg:col-span-2', onTab('list'))}>
           {block(
             'Lançamentos',
-            month.totals.planned.entries,
-            addButton('Nova forma de pagamento', newMethod, 'Forma de pagamento'),
-            <div className="flex flex-col gap-4">
-              {month.groups.length === 0 && (
+            <>
+              {cashMethods.length > 0 && addButton('Nova conta', newBill, 'Conta')}
+              {creditMethods.length > 0 && addButton('Nova recorrência no cartão', () => newRecurring(), 'Recorrência')}
+              {month.paymentMethods.length > 0 && addButton('Novo gasto', () => newEntry(), 'Gasto')}
+              {addButton('Nova forma de pagamento', newMethod, 'Forma de pagamento')}
+            </>,
+            <>
+              {month.paymentMethods.length === 0 && (
                 <p className="text-xs text-muted-foreground">
-                  Crie uma forma de pagamento (Pix, cartão…) para agrupar seus lançamentos.
+                  Crie uma forma de pagamento (Pix, cartão…) para começar.
                 </p>
               )}
-              {month.groups.map(group)}
-            </div>,
-          )}
-          </div>
 
-          <div className={cn('min-w-0', onTab('balance'))}>
+              {month.cards.length > 0 && (
+                <>
+                  {heading('Cartões', -planned.breakdown.cards)}
+                  <div className="divide-y divide-border/60">{month.cards.map(card)}</div>
+                </>
+              )}
+
+              {heading('Contas', null)}
+              {list(
+                month.bills.map((line) => row(line, line.type === TransactionType.Income ? 'receive' : 'pay')),
+                'Nenhuma conta neste mês.',
+              )}
+
+              {heading('Avulsos', null)}
+              {list(
+                month.entries.map((line) => row(line, null, `${shortDate(line.date)} · ${line.paymentMethod}`)),
+                'Nenhum lançamento avulso neste mês.',
+              )}
+            </>,
+          )}
+        </div>
+
+        <div className={cn('min-w-0', onTab('balance'))}>
           {block(
             'Balanço',
-            null,
             <div className="flex rounded-md border border-border p-0.5 text-xs lg:hidden">
               {(['Previsto', 'Efetivo'] as const).map((label, i) => (
                 <button
@@ -613,25 +645,23 @@ export function MonthPage() {
               <dd className="text-right text-xs font-medium text-muted-foreground max-lg:hidden">Previsto</dd>
               <dd className="text-right text-xs font-medium text-muted-foreground max-lg:hidden">Efetivo</dd>
 
-              {line3('Renda', [planned.income, actual.income], 'text-income')}
-              {line3('Contas a pagar', [planned.bills, actual.bills], 'text-muted-foreground')}
-              {line3('Recorrências', [planned.recurring, null], 'text-muted-foreground')}
-              {month.groups
-                .filter((g) => g.recurring > 0)
-                .map((g) => line3(`· ${g.paymentMethod.description}`, [g.recurring, null], sub3, `recurring-${g.paymentMethod.id}`))}
-              {line3('Lançamentos', [planned.entries, actual.entries], 'text-muted-foreground')}
-              {month.groups
-                .filter((g) => g.total > 0)
-                .map((g) =>
+              {line3('Receitas', [planned.income, actual.income], 'text-income')}
+              {line3('Despesas', [planned.expense, actual.expense], 'text-expense')}
+
+              <dt className="col-span-full pt-2 text-xs font-medium text-muted-foreground">Por parte da lista</dt>
+              {line3('Cartões', [planned.breakdown.cards, actual.breakdown.cards], 'text-muted-foreground')}
+              {month.cards
+                .filter((c) => c.total > 0)
+                .map((c) =>
                   line3(
-                    `· ${g.paymentMethod.description}`,
-                    [g.total, g.paymentMethod.kind === 'credit' ? null : g.total],
+                    `· ${c.paymentMethod.description}`,
+                    [-c.total, c.status === 'paid' ? -c.total : 0],
                     sub3,
-                    `entries-${g.paymentMethod.id}`,
+                    `card-${c.paymentMethod.id}`,
                   ),
                 )}
-              {line3('Faturas pagas', [null, actual.invoices], 'text-muted-foreground')}
-              {line3('Despesa', [planned.expense, actual.expense], 'text-expense')}
+              {line3('Contas', [planned.breakdown.bills, actual.breakdown.bills], 'text-muted-foreground')}
+              {line3('Avulsos', [planned.breakdown.entries, actual.breakdown.entries], 'text-muted-foreground')}
 
               <dt className="border-t border-border pt-2 font-semibold">Saldo</dt>
               {[planned.balance, actual.balance].map((balance, i) => (
@@ -651,10 +681,10 @@ export function MonthPage() {
               </p>
             </dl>,
           )}
-          </div>
         </div>
+      </div>
 
-      <nav className="fixed inset-x-0 bottom-0 z-30 grid grid-cols-3 border-t border-border bg-background/95 pb-[env(safe-area-inset-bottom)] backdrop-blur lg:hidden">
+      <nav className="fixed inset-x-0 bottom-0 z-30 grid grid-cols-2 border-t border-border bg-background/95 pb-[env(safe-area-inset-bottom)] backdrop-blur lg:hidden">
         {TABS.map(([key, label, Icon]) => (
           <button
             key={key}
