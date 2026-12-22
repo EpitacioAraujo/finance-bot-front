@@ -9,6 +9,7 @@ import { getMonth } from '@/api/month'
 import { createBill, deleteBill, payBill, updateBill } from '@/api/bills'
 import { createTransaction, deleteTransaction, updateTransaction } from '@/api/transactions'
 import { createPaymentMethod, updatePaymentMethod } from '@/api/payment-methods'
+import { useMobile } from '@/hooks/use-mobile'
 import { useTheme } from '@/hooks/use-theme'
 import { useMe } from '@/hooks/use-me'
 import { useClerk } from '@clerk/react'
@@ -30,26 +31,11 @@ const ACTIONS = {
 } as const
 type LineAction = keyof typeof ACTIONS
 
-/** Abaixo de `lg` a tela vira abas: lista e balanço não cabem lado a lado. */
-const MOBILE = '(max-width: 1023px)'
-
 const TABS = [
   ['list', 'Lista', List],
   ['balance', 'Balanço', Scale],
 ] as const
 type Tab = (typeof TABS)[number][0]
-
-/** No celular a linha não edita na célula: um toque abre o menu dela. */
-function useMobile() {
-  const [mobile, setMobile] = useState(() => window.matchMedia(MOBILE).matches)
-  useEffect(() => {
-    const query = window.matchMedia(MOBILE)
-    const update = () => setMobile(query.matches)
-    query.addEventListener('change', update)
-    return () => query.removeEventListener('change', update)
-  }, [])
-  return mobile
-}
 
 /** Hoje em hora local: `toISOString()` é UTC e vira o dia seguinte depois das 21h. */
 const todayISO = () => {
@@ -158,13 +144,13 @@ export function MonthPage() {
     today >= from && today <= to ? today : from
 
   /** Avisa o que foi gravado. Fora do mês aberto, diz onde está e leva até lá. */
-  const created = (name: string, monthOf?: string, done = 'criado') =>
+  const created = (name: string, monthOf?: string, done = 'criado', where = 'Está') =>
     toast.success(
       `"${name.trim()}" ${done}`,
       !monthOf || monthOf === current.current.competencia
         ? undefined
         : {
-            description: `Está em ${monthLabel(monthOf)}.`,
+            description: `${where} em ${monthLabel(monthOf)}.`,
             action: { label: 'Ver', onClick: () => setSearchParams({ competencia: monthOf }) },
           },
     )
@@ -433,10 +419,13 @@ export function MonthPage() {
       })
     }
 
+    // Encerrada antes deste mês: só o pagamento a mantém aqui.
+    const ended = !!line.bill?.lastMonth && line.date.slice(0, 7) > line.bill.lastMonth
+
     const remove = () => {
       if (bill) return line.bill!.recurring ? endBill() : deleteAll()
       const message = charged
-        ? `Apaga só esta cobrança de "${line.description}". A recorrência continua, e o mês dela volta a ficar previsto.`
+        ? `Apaga só esta cobrança de "${line.description}". ${ended ? 'A recorrência já foi encerrada, então ela some deste mês.' : 'A recorrência continua, e o mês dela volta a ficar previsto.'}`
         : line.tranche
           ? `Remove a compra "${line.description}" inteira: ${line.tranche.split('/')[1]} parcelas${line.purchaseAmount === null ? '' : `, ${formatCurrency(line.purchaseAmount)} no total`}.`
           : `Remover "${line.description}"?`
@@ -452,8 +441,6 @@ export function MonthPage() {
     }
 
     const words = kind && ACTIONS[kind]
-    // Encerrada antes deste mês: só o pagamento a mantém aqui.
-    const ended = !!line.bill?.lastMonth && line.date.slice(0, 7) > line.bill.lastMonth
     const undo = () =>
       words &&
       setForm({
@@ -559,9 +546,9 @@ export function MonthPage() {
           if (writes.length === 0) return
           await run(Promise.all(writes))
           // Data ou cartão novos podem levar a compra para outro mês: diz qual.
-          if (!bill && !line.tranche && method) {
+          if (!bill && method && (moved.paymentMethodId || 'date' in redated)) {
             const monthOf = entryMonth(v.date, moved.paymentMethodId ?? method)
-            if (monthOf !== current.current.competencia) created(description, monthOf, 'salvo')
+            if (monthOf !== current.current.competencia) created(description, monthOf, 'salvo', line.tranche ? 'A 1ª parcela está' : undefined)
           }
         },
       })

@@ -141,7 +141,8 @@ export function AdminUsersPage() {
   if (me?.role === 'user') return <Navigate to="/" replace />
 
   return (
-    <div className="flex flex-col gap-4">
+    // O espaço no fim é do botão de voz, que flutua por cima.
+    <div className="flex flex-col gap-4 max-lg:pb-20">
       <header className="flex items-center justify-between gap-2">
         <div className="flex items-center gap-2">
           <Link to="/" className={buttonVariants({ variant: 'ghost', size: 'icon-sm', className: 'max-lg:size-11' })} aria-label="Voltar">

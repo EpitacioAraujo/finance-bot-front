@@ -198,8 +198,15 @@ export function FormModal({ spec, onClose }: { spec: FormSpec; onClose: () => vo
       const message = f.hidden?.(values) ? null : f.check?.(values[f.key])
       if (message) found[f.key] = message
     }
-    setErrors(found)
-    if (Object.keys(found).length > 0) return
+    // Já na tela, para rolar até a mensagem, que fica abaixo do campo.
+    flushSync(() => setErrors(found))
+    const [wrong] = Object.keys(found)
+    if (wrong) {
+      const label = popup.current?.querySelector(`[data-field="${wrong}"]`)
+      label?.querySelector<HTMLElement>('input, select')?.focus({ preventScroll: true })
+      label?.scrollIntoView({ block: 'nearest' })
+      return
+    }
 
     setFailure(null)
     setSaving(true)
@@ -265,7 +272,7 @@ export function FormModal({ spec, onClose }: { spec: FormSpec; onClose: () => vo
                   {spec.fields
                     .filter((f) => !f.hidden?.(values))
                     .map((f) => (
-                      <label key={f.key} className={cn('flex flex-col gap-1.5', !f.half && 'col-span-2')}>
+                      <label key={f.key} data-field={f.key} className={cn('flex flex-col gap-1.5', !f.half && 'col-span-2')}>
                         <span className="text-xs font-medium text-muted-foreground">{f.label}</span>
                         {f.options ? (
                           <select
@@ -303,19 +310,20 @@ export function FormModal({ spec, onClose }: { spec: FormSpec; onClose: () => vo
                     ))}
                 </div>
               )}
-
-              {failure && (
-                <p role="alert" className="text-sm text-red-600 dark:text-red-400">
-                  {failure}
-                </p>
-              )}
-
-              {held && dirty && (
-                <p role="alert" className="text-xs text-amber-700 dark:text-amber-400">
-                  Há alterações não salvas. Salve ou use Cancelar para descartar.
-                </p>
-              )}
             </div>
+
+            {/* Fora da parte que rola: em tela baixa ficariam escondidos. */}
+            {failure && (
+              <p role="alert" className="px-5 text-sm text-red-600 dark:text-red-400">
+                {failure}
+              </p>
+            )}
+
+            {held && dirty && (
+              <p role="alert" className="px-5 text-xs text-amber-700 dark:text-amber-400">
+                Há alterações não salvas. Salve ou use Cancelar para descartar.
+              </p>
+            )}
 
             <div className="flex flex-wrap justify-end gap-2 px-5">
               {spec.actions?.map((action, i) => (
