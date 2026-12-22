@@ -1,7 +1,9 @@
-import { useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
+import { flushSync } from 'react-dom'
 import { Check, X } from 'lucide-react'
 import { NumericFormat } from 'react-number-format'
 import { cn } from '@/lib/utils'
+import { parseMoney } from '@/lib/format'
 
 /**
  * Campo de dinheiro com máscara R$ 1.234,56. `value` e `onChange` trocam o
@@ -18,12 +20,71 @@ export function MoneyInput({
   className?: string
   autoFocus?: boolean
 }) {
+  const wrapper = useRef<HTMLSpanElement>(null)
+  const change = useRef(onChange)
+  useEffect(() => {
+    change.current = onChange
+  })
+
+  // O ponto digitado pode ser decimal ('12.50') ou milhar ('1.500'). Entra como
+  // decimal e, no terceiro dígito depois dele, vira milhar. `beforeinput` e não
+  // `keydown`, que no teclado do Android não diz qual tecla foi.
+  useEffect(() => {
+    let dot: { base: string; digits: string } | null = null
+    const onBeforeInput = (event: Event) => {
+      const { data, inputType } = event as InputEvent
+      const input = event.target as HTMLInputElement
+      if (data === '.') {
+        const comma = input.value.indexOf(',')
+        const end = comma < 0 ? input.value.length : comma
+        // Nas casas já preenchidas, a máscara põe o cursor logo depois da vírgula.
+        const caret = input.selectionStart
+        const atEnd = caret === input.selectionEnd && (caret === end || caret === end + 1)
+        dot = atEnd ? { base: input.value.slice(0, end).replace(/\D/g, ''), digits: '' } : null
+        return
+      }
+      if (!dot || inputType.startsWith('delete') || !data || !/^\d$/.test(data)) {
+        dot = null
+        return
+      }
+      // Só continua o mesmo número: campo selecionado ou mudado por fora recomeça.
+      const [whole, cents] = input.value.split(',')
+      const same =
+        input.selectionStart === input.selectionEnd &&
+        whole.replace(/\D/g, '') === dot.base &&
+        cents === dot.digits.padEnd(2, '0')
+      if (!same) {
+        dot = null
+        return
+      }
+      dot.digits += data
+      if (dot.digits.length < 3) return
+      event.preventDefault()
+      const next = dot.base + dot.digits
+      dot = null
+      // Na hora, e com o cursor antes da vírgula: a próxima tecla já continua
+      // o número certo, mesmo digitando rápido.
+      flushSync(() => change.current(next))
+      const comma = input.value.indexOf(',')
+      input.setSelectionRange(comma, comma)
+    }
+    const node = wrapper.current
+    node?.addEventListener('beforeinput', onBeforeInput)
+    return () => node?.removeEventListener('beforeinput', onBeforeInput)
+  }, [])
+
   return (
     // As duas casas já vêm cheias: sem selecionar tudo, digitar no fim não muda
     // o valor. Fora do NumericFormat e no próximo tick, porque ele adia o
     // próprio `onFocus` e reposiciona o cursor.
     <span
+      ref={wrapper}
       className="contents"
+      onPasteCapture={(e) => {
+        e.preventDefault()
+        const pasted = parseMoney(e.clipboardData.getData('text'))
+        if (pasted) onChange(pasted)
+      }}
       // Clique com o mouse andando um pouco vira seleção parcial, e digitar por
       // cima dela multiplica o valor: ao soltar, seleciona tudo de novo.
       onMouseDown={(e) => {
@@ -43,8 +104,6 @@ export function MoneyInput({
         onValueChange={(v) => onChange(v.value)}
         thousandSeparator="."
         decimalSeparator=","
-        // Sem isto o ponto vale como vírgula, e "1.500,00" vira R$ 1,50.
-        allowedDecimalSeparators={[',']}
         prefix="R$ "
         decimalScale={2}
         fixedDecimalScale

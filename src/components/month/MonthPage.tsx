@@ -134,15 +134,15 @@ export function MonthPage() {
 
   // A escrita pode terminar depois de trocar de mês: recarrega o mês aberto
   // agora, não o de quando ela começou.
-  const currentLoad = useRef(load)
+  const current = useRef({ load, competencia })
   useEffect(() => {
-    currentLoad.current = load
-  }, [load])
+    current.current = { load, competencia }
+  }, [load, competencia])
 
   /** Toda escrita recarrega o mês: os totais saem do backend, não daqui. */
   const run = async (write: Promise<unknown>) => {
     await write
-    currentLoad.current()
+    current.current.load()
   }
 
   // Lançamento novo nasce hoje quando hoje cai na janela; senão no começo dela.
@@ -151,10 +151,10 @@ export function MonthPage() {
     today >= from && today <= to ? today : from
 
   /** Avisa o que foi criado. Fora do mês aberto, diz onde está e leva até lá. */
-  const created = (name: string, monthOf: string) =>
+  const created = (name: string, monthOf?: string) =>
     toast.success(
       `"${name.trim()}" criado`,
-      monthOf === competencia
+      !monthOf || monthOf === current.current.competencia
         ? undefined
         : {
             description: `Está em ${monthLabel(monthOf)}.`,
@@ -306,7 +306,7 @@ export function MonthPage() {
             kind: v.kind as PaymentMethodKind,
             ...(v.kind === 'credit' && { closingDay: Number(v.closingDay), dueDay: Number(v.dueDay) }),
           }),
-        ).then(() => created(v.description, competencia)),
+        ).then(() => created(v.description)),
     })
 
   /** O valor do mês pode vir diferente do previsto: o pagamento grava o real. */
@@ -442,10 +442,10 @@ export function MonthPage() {
     /** Clicar na linha edita. Conta pendente grava no cadastro; o resto, no lançamento. */
     const edit = () => {
       const forecast = bill && pending
-      const dueDay = forecast ? line.bill!.dueDay : null
-      // Mês passado não muda: aberto num deles, o dia novo vale do atual em diante.
-      const lineMonth = line.date.slice(0, 7)
-      const dueDayFrom = lineMonth > competenciaAtual() ? lineMonth : competenciaAtual()
+      // O dia novo vale do mês da linha em diante. Mês passado não muda, e nem
+      // mostra o campo: o dia de lá pode não ser o que vale hoje.
+      const dueDayFrom = line.date.slice(0, 7)
+      const dueDay = forecast && dueDayFrom >= competenciaAtual() ? line.bill!.dueDay : null
       setForm({
         title: line.description,
         message: sub ?? undefined,
@@ -748,23 +748,24 @@ export function MonthPage() {
   return (
     <div className="flex flex-col gap-5 max-lg:pb-20">
       {header}
+      {/* Gravou mas não recarregou: sem avisar, o item novo parece perdido. Fica
+          preso no topo porque quem edita o fim da lista está com a página rolada. */}
+      {!stale && failed === competencia && (
+        <div
+          role="alert"
+          className="sticky top-[4.5rem] z-20 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-500/40 bg-amber-50 px-3 py-2 text-sm lg:top-2 dark:bg-amber-950"
+        >
+          A lista está desatualizada: não deu para recarregar.
+          <Button variant="outline" size="sm" onClick={load}>
+            Tentar de novo
+          </Button>
+        </div>
+      )}
       <div
         className={cn('grid items-start gap-5 transition-opacity lg:grid-cols-3', stale && 'opacity-40')}
         inert={stale}
         aria-busy={stale}
       >
-        {/* Gravou mas não recarregou: sem avisar, o item novo parece perdido. */}
-        {!stale && failed === competencia && (
-          <div
-            role="alert"
-            className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-sm lg:col-span-3"
-          >
-            A lista está desatualizada: não deu para recarregar.
-            <Button variant="outline" size="sm" onClick={load}>
-              Tentar de novo
-            </Button>
-          </div>
-        )}
         <div className={cn('min-w-0 lg:col-span-2', onTab('list'))}>
           {block(
             'Lançamentos',

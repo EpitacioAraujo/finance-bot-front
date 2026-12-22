@@ -34,3 +34,21 @@ export function monthLabel(month: string): string {
   const name = new Date(`${month}-01T00:00:00Z`).toLocaleDateString('pt-BR', { month: 'short', timeZone: 'UTC' })
   return `${name.replace('.', '')}/${month.slice(0, 4)}`
 }
+
+/**
+ * Texto colado → número cru ('1500.50'), ou null se não há número. Aceita
+ * '1.500,00', '1,500.00' e '1500.50': com os dois separadores, o último é o
+ * decimal; com um só, é decimal se sobram 1 ou 2 dígitos, senão é milhar.
+ */
+export function parseMoney(text: string): string | null {
+  const clean = text.replace(/[^\d.,]/g, '').replace(/[.,]+$/, '')
+  if (!/\d/.test(clean)) return null
+  const last = Math.max(clean.lastIndexOf('.'), clean.lastIndexOf(','))
+  if (last < 0) return clean
+  const separator = clean[last]
+  const mixed = clean.includes('.') && clean.includes(',')
+  const single = clean.indexOf(separator) === last
+  const decimals = clean.length - last - 1
+  if (!single || (!mixed && decimals > 2)) return clean.replace(/[.,]/g, '')
+  return `${clean.slice(0, last).replace(/[.,]/g, '') || '0'}.${clean.slice(last + 1)}`
+}
