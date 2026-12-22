@@ -1,10 +1,12 @@
 import type { PaymentMethodKind } from './payment-method'
 import type { TransactionType } from './transaction'
 
-/** O que a tela precisa para encerrar ou excluir a conta por trás da linha. */
+/** O que a tela precisa para editar, encerrar ou excluir a conta da linha. */
 export interface BillInfo {
   /** Conta única não se encerra, só se exclui. */
   recurring: boolean
+  /** O dia que vale no mês da linha. Null quando não é mensal. */
+  dueDay: number | null
   /** '2027-01'. Null = sem fim. */
   lastMonth: string | null
   payments: { count: number; total: number }
@@ -72,6 +74,6 @@ export interface MonthOutput {
   bills: MonthLine[]
   /** Avulsos fora do cartão. */
   entries: MonthLine[]
-  paymentMethods: { id: string; description: string; kind: PaymentMethodKind }[]
+  paymentMethods: { id: string; description: string; kind: PaymentMethodKind; closingDay: number | null }[]
   totals: { planned: MonthTotals; actual: MonthTotals }
 }

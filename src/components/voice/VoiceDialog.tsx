@@ -12,7 +12,7 @@ const HINT: Record<string, string> = {
 }
 
 export function VoiceDialog({ onClose }: { onClose: () => void }) {
-  const { state, analyser, reply, error, start, stop, release } = useRecorder()
+  const { state, analyser, reply, error, start, stop } = useRecorder()
   const busy = state === 'sending'
 
   useEffect(() => {
@@ -23,18 +23,13 @@ export function VoiceDialog({ onClose }: { onClose: () => void }) {
     return () => window.removeEventListener('keydown', onKey)
   }, [onClose])
 
-  const close = () => {
-    release()
-    onClose()
-  }
-
   return (
     <div
       className="fixed inset-0 z-50 flex flex-col items-center justify-center gap-8 bg-black/70 backdrop-blur-sm"
-      onClick={close}
+      onClick={onClose}
     >
       <button
-        onClick={close}
+        onClick={onClose}
         aria-label="Fechar"
         className="absolute right-5 top-5 rounded-full p-2 text-white/60 hover:text-white"
       >

@@ -1,5 +1,7 @@
-import type { ReactNode } from 'react'
+import { useEffect, useState, type ReactNode } from 'react'
 import { SignIn, useAuth } from '@clerk/react'
+import { Button } from '@/components/ui/button'
+import { NO_ACCESS, SESSION_EXPIRED } from '@/lib/events'
 
 /**
  * Nada é público: sem sessão, a própria tela vira o login. Sem rota e sem
@@ -8,7 +10,19 @@ import { SignIn, useAuth } from '@clerk/react'
  * o path com o router do app.
  */
 export function RequireAuth({ children }: { children: ReactNode }) {
-  const { isLoaded, isSignedIn } = useAuth()
+  const { isLoaded, isSignedIn, signOut } = useAuth()
+  const [noAccess, setNoAccess] = useState(false)
+
+  useEffect(() => {
+    const block = () => setNoAccess(true)
+    window.addEventListener(NO_ACCESS, block)
+    return () => window.removeEventListener(NO_ACCESS, block)
+  }, [])
+
+  useEffect(() => {
+    if (isSignedIn) sessionStorage.removeItem(SESSION_EXPIRED)
+    else setNoAccess(false)
+  }, [isSignedIn])
 
   if (!isLoaded) {
     return (
@@ -20,8 +34,27 @@ export function RequireAuth({ children }: { children: ReactNode }) {
 
   if (!isSignedIn) {
     return (
-      <div className="flex min-h-dvh items-center justify-center px-4">
+      <div className="flex min-h-dvh flex-col items-center justify-center gap-4 px-4">
+        {sessionStorage.getItem(SESSION_EXPIRED) && (
+          <p role="status" className="text-sm text-muted-foreground">
+            Sua sessão expirou. Entre de novo.
+          </p>
+        )}
         <SignIn routing="hash" />
+      </div>
+    )
+  }
+
+  if (noAccess) {
+    return (
+      <div className="flex min-h-dvh flex-col items-center justify-center gap-3 px-4 text-center">
+        <h1 className="text-lg font-semibold">Sem acesso</h1>
+        <p className="max-w-sm text-sm text-muted-foreground">
+          Sua conta está desativada ou com o cadastro incompleto. Fale com o administrador.
+        </p>
+        <Button variant="outline" onClick={() => void signOut()}>
+          Sair
+        </Button>
       </div>
     )
   }

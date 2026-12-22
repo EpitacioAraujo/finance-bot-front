@@ -1,4 +1,4 @@
-import { Fragment, useCallback, useEffect, useState } from 'react'
+import { Fragment, useCallback, useEffect, useRef, useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import { Check, ChevronRight, List, LogOut, Shield, Moon, Plus, Scale, Sun, Undo2, X } from 'lucide-react'
 import { toast } from 'sonner'
@@ -17,7 +17,7 @@ import { TransactionType } from '@/types/transaction'
 import { competenciaAtual, formatCurrency, monthLabel, monthRange, shiftMonth, shortDate } from '@/lib/format'
 import { cn } from '@/lib/utils'
 import { FINANCE_CHANGED } from '@/lib/events'
-import { Cell, FormModal, type FormSpec } from './SheetCells'
+import { between, FormModal, positive, required, type FormSpec } from './SheetCells'
 
 /** Pix primeiro: é o padrão do select de nova forma de pagamento. */
 const KIND_ORDER: PaymentMethodKind[] = ['pix', 'credit', 'debit', 'cash', 'transfer']
@@ -81,8 +81,8 @@ const cardLine = (item: CardItem, card: CardGroup): MonthLine => ({
 /**
  * A tela do mês: uma lista (2/3) e o balanço (1/3). A lista vem em três partes
  * — cartões, contas, avulsos. Cada cartão é a fatura do ciclo que abre no mês,
- * e abre para mostrar compras, parcelas e recorrências. Descrição e valor se
- * editam na própria célula; criar e pagar abrem um modal.
+ * e abre para mostrar compras, parcelas e recorrências. Clicar na linha edita;
+ * criar, editar e pagar abrem um modal.
  *
  * Conta e lançamento são coisas diferentes por trás: na conta o valor é o
  * previsto de todo mês; o do mês nasce no pagamento.
@@ -92,10 +92,17 @@ export function MonthPage() {
   const { signOut } = useClerk()
   const me = useMe()
   const [searchParams, setSearchParams] = useSearchParams()
-  const competencia = searchParams.get('competencia') ?? competenciaAtual()
+  const param = searchParams.get('competencia') ?? ''
+  const competencia = /^\d{4}-(0[1-9]|1[0-2])$/.test(param) ? param : competenciaAtual()
   const range = monthRange(competencia)
 
-  const [month, setMonth] = useState<MonthOutput | null>(null)
+  // O mês carregado pode não ser o do título: enquanto troca, o antigo fica
+  // esmaecido e sem clique, para ninguém pagar a conta do mês errado.
+  const [loaded, setLoaded] = useState<{ competencia: string; month: MonthOutput } | null>(null)
+  const [failed, setFailed] = useState<string | null>(null)
+  const lastLoad = useRef(0)
+  const month = loaded?.month ?? null
+  const stale = loaded?.competencia !== competencia
   const [form, setForm] = useState<FormSpec | null>(null)
   const mobile = useMobile()
   const [tab, setTab] = useState<Tab>('list')
@@ -105,9 +112,16 @@ export function MonthPage() {
   const [expanded, setExpanded] = useState<Set<string>>(new Set())
 
   const load = useCallback(() => {
+    // Só vale a resposta do último pedido: a atrasada traria outro mês.
+    const id = ++lastLoad.current
+    setFailed(null)
     getMonth(monthRange(competencia))
-      .then(setMonth)
-      .catch(() => toast.error('Erro ao carregar o mês'))
+      .then((data) => {
+        if (id === lastLoad.current) setLoaded({ competencia, month: data })
+      })
+      .catch(() => {
+        if (id === lastLoad.current) setFailed(competencia)
+      })
   }, [competencia])
 
   useEffect(load, [load])
@@ -118,15 +132,45 @@ export function MonthPage() {
     return () => window.removeEventListener(FINANCE_CHANGED, load)
   }, [load])
 
+  // A escrita pode terminar depois de trocar de mês: recarrega o mês aberto
+  // agora, não o de quando ela começou.
+  const currentLoad = useRef(load)
+  useEffect(() => {
+    currentLoad.current = load
+  }, [load])
+
   /** Toda escrita recarrega o mês: os totais saem do backend, não daqui. */
   const run = async (write: Promise<unknown>) => {
     await write
-    load()
+    currentLoad.current()
   }
 
-  // Lançamento novo nasce hoje quando hoje é deste mês; senão no começo dele.
+  // Lançamento novo nasce hoje quando hoje cai na janela; senão no começo dela.
   const today = todayISO()
-  const defaultDate = (start: string) => (today >= range.from && today <= range.to ? today : start)
+  const defaultDate = ({ from, to }: { from: string; to: string }) =>
+    today >= from && today <= to ? today : from
+
+  /** Avisa o que foi criado. Fora do mês aberto, diz onde está e leva até lá. */
+  const created = (name: string, monthOf: string) =>
+    toast.success(
+      `"${name.trim()}" criado`,
+      monthOf === competencia
+        ? undefined
+        : {
+            description: `Está em ${monthLabel(monthOf)}.`,
+            action: { label: 'Ver', onClick: () => setSearchParams({ competencia: monthOf }) },
+          },
+    )
+
+  // Conta vale do mês do cadastro em diante: num mês passado ela não aparece.
+  const billMonth = competencia > competenciaAtual() ? competencia : competenciaAtual()
+
+  /** No cartão, o mês é o da fatura que recebe a compra: a que abre nele. */
+  const entryMonth = (date: string, paymentMethodId: string) => {
+    const closingDay = month?.paymentMethods.find((method) => method.id === paymentMethodId)?.closingDay
+    const own = date.slice(0, 7)
+    return closingDay && Number(date.slice(8, 10)) < closingDay ? shiftMonth(own, -1) : own
+  }
 
   const methodOptions = (credit: boolean) =>
     (month?.paymentMethods ?? [])
@@ -148,7 +192,7 @@ export function MonthPage() {
     setForm({
       title: 'Nova conta',
       fields: [
-        { key: 'description', label: 'Descrição' },
+        { key: 'description', label: 'Descrição', check: required('Informe a descrição') },
         {
           key: 'type',
           label: 'Tipo',
@@ -158,8 +202,8 @@ export function MonthPage() {
             { value: TransactionType.Income, label: 'A receber' },
           ],
         },
-        { key: 'day', label: 'Dia do vencimento', half: true, initial: '15', inputMode: 'numeric' },
-        { key: 'amount', label: 'Valor previsto', half: true, type: 'money' },
+        { key: 'day', label: 'Dia do vencimento', half: true, initial: '15', inputMode: 'numeric', check: between(1, 31) },
+        { key: 'amount', label: 'Valor previsto', half: true, type: 'money', check: positive },
         { key: 'paymentMethodId', label: 'Forma de pagamento', half: true, options: cashMethods },
       ],
       onSubmit: (v) =>
@@ -172,7 +216,7 @@ export function MonthPage() {
             dueDay: Number(v.day),
             paymentMethodId: v.paymentMethodId,
           }),
-        ),
+        ).then(() => created(v.description, billMonth)),
     })
 
   const newRecurring = (cardId?: string) =>
@@ -180,9 +224,9 @@ export function MonthPage() {
       title: 'Nova recorrência',
       message: 'Cobrança que cai sozinha no cartão todo mês (academia, streaming…).',
       fields: [
-        { key: 'description', label: 'Descrição' },
-        { key: 'day', label: 'Dia da cobrança', half: true, initial: '10', inputMode: 'numeric' },
-        { key: 'amount', label: 'Valor', half: true, type: 'money' },
+        { key: 'description', label: 'Descrição', check: required('Informe a descrição') },
+        { key: 'day', label: 'Dia da cobrança', half: true, initial: '10', inputMode: 'numeric', check: between(1, 31) },
+        { key: 'amount', label: 'Valor', half: true, type: 'money', check: positive },
         { key: 'paymentMethodId', label: 'Cartão', options: creditMethods, initial: cardId },
       ],
       onSubmit: (v) =>
@@ -195,17 +239,18 @@ export function MonthPage() {
             dueDay: Number(v.day),
             paymentMethodId: v.paymentMethodId,
           }),
-        ),
+        ).then(() => created(v.description, billMonth)),
     })
 
   /** Sem cartão escolhido, o lançamento pergunta a forma; parcelas só no crédito. */
   const newEntry = (card?: CardGroup) =>
     setForm({
       title: card ? `Novo gasto · ${card.paymentMethod.description}` : 'Novo gasto',
+      message: card && `Nesta fatura entram compras de ${shortDate(card.startDate)} a ${shortDate(card.endDate)}.`,
       fields: [
-        { key: 'description', label: 'Descrição' },
-        { key: 'date', label: 'Data', type: 'date', half: true, initial: defaultDate(card?.startDate ?? range.from) },
-        { key: 'amount', label: 'Valor total', half: true, type: 'money' },
+        { key: 'description', label: 'Descrição', check: required('Informe a descrição') },
+        { key: 'date', label: 'Data', type: 'date', half: true, initial: defaultDate(card ? { from: card.startDate, to: card.endDate } : range), check: required('Informe a data') },
+        { key: 'amount', label: 'Valor total', half: true, type: 'money', check: positive },
         ...(card
           ? []
           : [
@@ -221,6 +266,7 @@ export function MonthPage() {
           half: true,
           initial: '1',
           inputMode: 'numeric' as const,
+          check: between(1, 99),
           hidden: (v: Record<string, string>) => !card && kindOf(v.paymentMethodId) !== 'credit',
         },
       ],
@@ -233,9 +279,9 @@ export function MonthPage() {
             type: TransactionType.Expense,
             paymentMethodId,
             date: v.date,
-            installments: kindOf(paymentMethodId) === 'credit' ? Number(v.installments) || undefined : undefined,
+            installments: kindOf(paymentMethodId) === 'credit' ? Number(v.installments) : undefined,
           }),
-        )
+        ).then(() => created(v.description, entryMonth(v.date, paymentMethodId)))
       },
     })
 
@@ -244,14 +290,14 @@ export function MonthPage() {
       title: 'Nova forma de pagamento',
       message: 'Cartão de crédito vira um grupo na lista; as outras formas aparecem nos avulsos.',
       fields: [
-        { key: 'description', label: 'Nome (ex.: Nubank PF)' },
+        { key: 'description', label: 'Nome (ex.: Nubank PF)', check: required('Informe o nome') },
         {
           key: 'kind',
           label: 'Tipo',
           options: KIND_ORDER.map((kind) => ({ value: kind, label: PAYMENT_METHOD_KIND_LABELS[kind] })),
         },
-        { key: 'closingDay', label: 'Dia do fechamento', half: true, inputMode: 'numeric', hidden: (v) => v.kind !== 'credit' },
-        { key: 'dueDay', label: 'Dia do vencimento', half: true, inputMode: 'numeric', hidden: (v) => v.kind !== 'credit' },
+        { key: 'closingDay', label: 'Dia do fechamento', half: true, inputMode: 'numeric', check: between(1, 31), hidden: (v) => v.kind !== 'credit' },
+        { key: 'dueDay', label: 'Dia do vencimento', half: true, inputMode: 'numeric', check: between(1, 31), hidden: (v) => v.kind !== 'credit' },
       ],
       onSubmit: (v) =>
         run(
@@ -260,7 +306,7 @@ export function MonthPage() {
             kind: v.kind as PaymentMethodKind,
             ...(v.kind === 'credit' && { closingDay: Number(v.closingDay), dueDay: Number(v.dueDay) }),
           }),
-        ),
+        ).then(() => created(v.description, competencia)),
     })
 
   /** O valor do mês pode vir diferente do previsto: o pagamento grava o real. */
@@ -269,8 +315,8 @@ export function MonthPage() {
     setForm({
       title: `${verb} ${line.description}`,
       fields: [
-        { key: 'amount', label: 'Valor', half: true, type: 'money', initial: String(line.amount) },
-        { key: 'date', label: 'Data', type: 'date', half: true, initial: today },
+        { key: 'amount', label: 'Valor', half: true, type: 'money', initial: String(line.amount), check: positive },
+        { key: 'date', label: 'Data', type: 'date', half: true, initial: today, check: required('Informe a data') },
         {
           key: 'paymentMethod',
           label: 'Forma de pagamento',
@@ -301,8 +347,8 @@ export function MonthPage() {
   )
 
   /**
-   * Uma linha. `bill` é conta recorrente: descrição e valor editam o cadastro
-   * (ou o pagamento, se já feito). `kind` põe o botão Pagar/Receber; sem ele a
+   * Uma linha; clicar nela edita. `bill` é conta: a edição vai para o cadastro
+   * (ou para o pagamento, se já feito). `kind` põe o botão Pagar/Receber; sem ele a
    * linha não tem status próprio (avulso, ou item de cartão). `meta` é o texto
    * miúdo embaixo da descrição.
    */
@@ -316,23 +362,6 @@ export function MonthPage() {
       ]
         .filter(Boolean)
         .join(' · ') || null
-
-    const saveDescription = (description: string) =>
-      run(
-        bill
-          ? updateBill(line.billId!, { description })
-          : updateTransaction(line.transactionId!, { description }),
-      )
-
-    // Parcela mostra a tranche, mas o valor gravado é o da compra inteira.
-    const saveAmount = line.tranche
-      ? undefined
-      : (amount: string) =>
-          run(
-            bill && pending
-              ? updateBill(line.billId!, { predictedAmount: Number(amount) })
-              : updateTransaction(line.transactionId!, { amount: Number(amount) }),
-          )
 
     const deleteAll = () => {
       const { count, total } = line.bill!.payments
@@ -410,15 +439,39 @@ export function MonthPage() {
         onSubmit: () => run(deleteTransaction(line.transactionId!)),
       })
 
-    // Celular: editar, desfazer e remover num menu só, aberto pelo toque na linha.
-    const openMenu = () =>
+    /** Clicar na linha edita. Conta pendente grava no cadastro; o resto, no lançamento. */
+    const edit = () => {
+      const forecast = bill && pending
+      const dueDay = forecast ? line.bill!.dueDay : null
+      // Mês passado não muda: aberto num deles, o dia novo vale do atual em diante.
+      const lineMonth = line.date.slice(0, 7)
+      const dueDayFrom = lineMonth > competenciaAtual() ? lineMonth : competenciaAtual()
       setForm({
         title: line.description,
         message: sub ?? undefined,
         fields: [
-          { key: 'description', label: 'Descrição', initial: line.description },
-          ...(saveAmount
-            ? [{ key: 'amount', label: bill && pending ? 'Valor previsto (todos os meses)' : 'Valor', type: 'money' as const, initial: String(line.amount) }]
+          { key: 'description', label: 'Descrição', initial: line.description, check: required('Informe a descrição') },
+          // Parcela mostra a tranche, mas o valor gravado é o da compra inteira.
+          ...(line.tranche
+            ? []
+            : [
+                {
+                  key: 'amount',
+                  label: forecast ? 'Valor previsto (todos os meses)' : 'Valor',
+                  type: 'money' as const,
+                  initial: String(line.amount),
+                  check: positive,
+                },
+              ]),
+          ...(dueDay
+            ? [
+                {
+                  key: 'dueDay',
+                  label: `Dia (de ${monthLabel(dueDayFrom)} em diante)`,
+                  initial: String(dueDay),
+                  options: Array.from({ length: 31 }, (_, i) => ({ value: String(i + 1), label: `Dia ${i + 1}` })),
+                },
+              ]
             : []),
         ],
         submitLabel: 'Salvar',
@@ -427,10 +480,26 @@ export function MonthPage() {
           { label: bill && line.bill!.recurring ? 'Encerrar ou excluir' : 'Remover', onClick: remove },
         ],
         onSubmit: async (v) => {
-          if (v.description.trim() && v.description !== line.description) await saveDescription(v.description.trim())
-          if (saveAmount && v.amount && Number(v.amount) !== line.amount) await saveAmount(v.amount)
+          const description = v.description.trim()
+          const renamed = description !== line.description ? { description } : {}
+          const amount = !line.tranche && Number(v.amount) !== line.amount ? Number(v.amount) : undefined
+          const writes: Promise<unknown>[] = []
+          if (bill) {
+            const changes = {
+              ...renamed,
+              ...(forecast && amount !== undefined && { predictedAmount: amount }),
+              ...(dueDay && Number(v.dueDay) !== dueDay && { dueDay: Number(v.dueDay), dueDayFrom }),
+            }
+            if (Object.keys(changes).length > 0) writes.push(updateBill(line.billId!, changes))
+          }
+          if (!forecast) {
+            const changes = { ...(!bill && renamed), ...(amount !== undefined && { amount }) }
+            if (Object.keys(changes).length > 0) writes.push(updateTransaction(line.transactionId!, changes))
+          }
+          if (writes.length > 0) await run(Promise.all(writes))
         },
       })
+    }
 
     // Pendente: o botão. Feito: quando, e desfazer.
     const action = !words ? null : pending ? (
@@ -457,7 +526,10 @@ export function MonthPage() {
             aria-label={`Desfazer ${words.undo} de ${line.description}`}
             title={`Desfazer ${words.undo}`}
             className="text-muted-foreground hover:text-foreground"
-            onClick={undo}
+            onClick={(e) => {
+              e.stopPropagation()
+              undo()
+            }}
           >
             <Undo2 className="size-3.5" />
           </button>
@@ -468,22 +540,26 @@ export function MonthPage() {
     return (
       <div
         key={line.key}
-        className={cn('flex min-h-11 items-center gap-2 py-1.5', mobile && 'active:bg-muted/50')}
-        onClick={mobile ? openMenu : undefined}
+        className="flex min-h-11 cursor-pointer items-center gap-2 py-1.5 hover:bg-muted/50 active:bg-muted/50"
+        onClick={edit}
       >
         <div className="min-w-0 flex-1">
-          <Cell value={line.description} onSave={mobile ? undefined : saveDescription} wrap />
+          {/* Botão para o teclado alcançar; o clique sobe para a linha. */}
+          <button type="button" title="Editar" className="block max-w-full break-words px-1.5 py-0.5 text-left">
+            {line.description}
+          </button>
           {sub && <div className="break-words px-1.5 text-xs text-muted-foreground">{sub}</div>}
         </div>
         {/* Celular: valor em cima, botão ou selo embaixo, tudo à direita. */}
         <div className="flex shrink-0 items-center gap-2 max-lg:flex-col max-lg:items-end max-lg:gap-0.5">
-          <Cell
-            value={line.amount}
-            money
-            onSave={mobile ? undefined : saveAmount}
-            hint={bill && pending ? 'Valor previsto de todos os meses' : undefined}
-            className={cn('lg:w-28', line.type === TransactionType.Income && 'text-income')}
-          />
+          <span
+            className={cn(
+              'whitespace-nowrap px-1.5 py-0.5 text-right tabular-nums lg:w-28',
+              line.type === TransactionType.Income && 'text-income',
+            )}
+          >
+            {formatCurrency(line.amount)}
+          </span>
           {action}
         </div>
         {!mobile && (
@@ -491,7 +567,10 @@ export function MonthPage() {
             aria-label={`Remover ${line.description}`}
             title={bill && line.bill!.recurring ? 'Encerrar ou excluir' : 'Remover'}
             className="w-4 text-muted-foreground/40 hover:text-red-500"
-            onClick={remove}
+            onClick={(e) => {
+              e.stopPropagation()
+              remove()
+            }}
           >
             <X className="size-3.5" />
           </button>
@@ -527,6 +606,20 @@ export function MonthPage() {
 
   const card = (c: CardGroup) => {
     const open = expanded.has(c.paymentMethod.id)
+    const badge = (
+      <span
+        className={cn(
+          'rounded-full px-2 py-0.5 text-xs',
+          c.status === 'paid'
+            ? 'bg-green-500/10 text-green-600 dark:text-green-400'
+            : c.status === 'closed'
+              ? 'bg-amber-500/10 text-amber-600 dark:text-amber-400'
+              : 'bg-muted text-muted-foreground',
+        )}
+      >
+        {STATUS_LABEL[c.status]}
+      </span>
+    )
     return (
       <div key={c.paymentMethod.id} className="flex flex-col">
         <div className="flex min-h-11 items-center gap-2 py-1.5">
@@ -537,25 +630,18 @@ export function MonthPage() {
           >
             <ChevronRight className={cn('size-4 shrink-0 text-muted-foreground transition-transform', open && 'rotate-90')} />
             <span className="flex min-w-0 flex-col">
-              <span className="truncate font-medium">{c.paymentMethod.description}</span>
-              <span className="text-xs text-muted-foreground tabular-nums">
-                {shortDate(c.startDate)} a {shortDate(c.endDate)} · vence {shortDate(c.dueDate)}
+              {/* Celular: o nome quebra em vez de cortar, senão os cartões ficam iguais. */}
+              <span className="break-words font-medium lg:truncate">{c.paymentMethod.description}</span>
+              <span className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-muted-foreground tabular-nums">
+                <span>
+                  {shortDate(c.startDate)} a {shortDate(c.endDate)} · vence {shortDate(c.dueDate)}
+                </span>
+                <span className="lg:hidden">{badge}</span>
               </span>
             </span>
           </button>
-          <span
-            className={cn(
-              'rounded-full px-2 py-0.5 text-xs',
-              c.status === 'paid'
-                ? 'bg-green-500/10 text-green-600 dark:text-green-400'
-                : c.status === 'closed'
-                  ? 'bg-amber-500/10 text-amber-600 dark:text-amber-400'
-                  : 'bg-muted text-muted-foreground',
-            )}
-          >
-            {STATUS_LABEL[c.status]}
-          </span>
-          <span className="w-28 text-right font-medium tabular-nums">{formatCurrency(c.total)}</span>
+          <span className="max-lg:hidden">{badge}</span>
+          <span className="whitespace-nowrap text-right font-medium tabular-nums lg:w-28">{formatCurrency(c.total)}</span>
           {addButton(`Novo gasto em ${c.paymentMethod.description}`, () => newEntry(c))}
         </div>
         {open && (
@@ -576,7 +662,7 @@ export function MonthPage() {
   }
 
   const recurringMeta = (item: CardItem) =>
-    `recorrente · dia ${item.date.slice(8, 10)}${item.transactionId ? '' : ' · previsto'}`
+    `recorrente · dia ${item.bill?.dueDay ?? Number(item.date.slice(8, 10))}${item.transactionId ? '' : ' · previsto'}`
 
   /** Uma linha do balanço: rótulo, previsto e efetivo. `null` = não se aplica. */
   const line3 = (
@@ -620,7 +706,8 @@ export function MonthPage() {
         </div>
       </div>
       {month && (
-        <p className="text-center text-xs text-muted-foreground tabular-nums lg:hidden">
+        // Trocando de mês, some sem perder o lugar: senão a lista pula.
+        <p className={cn('text-center text-xs text-muted-foreground tabular-nums lg:hidden', stale && 'invisible')}>
           Saldo previsto{' '}
           <span className={cn('font-semibold', month.totals.planned.balance < 0 ? 'text-expense' : 'text-income')}>
             {formatCurrency(month.totals.planned.balance)}
@@ -636,13 +723,48 @@ export function MonthPage() {
 
   const onTab = (key: Tab) => cn(tab !== key && 'max-lg:hidden')
 
-  if (!month) return <div className="flex flex-col gap-5">{header}</div>
+  // Sem dado deste mês para mostrar: diz o que houve em vez de ficar em branco.
+  if (!month || (stale && failed === competencia)) {
+    return (
+      <div className="flex flex-col gap-5">
+        {header}
+        <div role="status" className="flex flex-col items-center gap-3 py-16 text-sm text-muted-foreground">
+          {failed === competencia ? (
+            <>
+              Não deu para carregar este mês.
+              <Button variant="outline" size="sm" onClick={load}>
+                Tentar de novo
+              </Button>
+            </>
+          ) : (
+            'Carregando…'
+          )}
+        </div>
+      </div>
+    )
+  }
   const { planned, actual } = month.totals
 
   return (
     <div className="flex flex-col gap-5 max-lg:pb-20">
       {header}
-      <div className="grid items-start gap-5 lg:grid-cols-3">
+      <div
+        className={cn('grid items-start gap-5 transition-opacity lg:grid-cols-3', stale && 'opacity-40')}
+        inert={stale}
+        aria-busy={stale}
+      >
+        {/* Gravou mas não recarregou: sem avisar, o item novo parece perdido. */}
+        {!stale && failed === competencia && (
+          <div
+            role="alert"
+            className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-sm lg:col-span-3"
+          >
+            A lista está desatualizada: não deu para recarregar.
+            <Button variant="outline" size="sm" onClick={load}>
+              Tentar de novo
+            </Button>
+          </div>
+        )}
         <div className={cn('min-w-0 lg:col-span-2', onTab('list'))}>
           {block(
             'Lançamentos',
@@ -668,7 +790,13 @@ export function MonthPage() {
 
               {heading('Contas', null)}
               {list(
-                month.bills.map((line) => row(line, line.type === TransactionType.Income ? 'receive' : 'pay')),
+                month.bills.map((line) =>
+                  row(
+                    line,
+                    line.type === TransactionType.Income ? 'receive' : 'pay',
+                    line.bill?.dueDay ? `dia ${line.bill.dueDay}` : undefined,
+                  ),
+                ),
                 'Nenhuma conta neste mês.',
               )}
 

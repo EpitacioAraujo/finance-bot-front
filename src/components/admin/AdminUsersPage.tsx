@@ -3,7 +3,7 @@ import { Link } from 'react-router-dom'
 import { ArrowLeft, Plus } from 'lucide-react'
 import { toast } from 'sonner'
 import { Button, buttonVariants } from '@/components/ui/button'
-import { FormModal, type FormSpec } from '@/components/month/SheetCells'
+import { FormModal, required, type FormSpec } from '@/components/month/SheetCells'
 import { createAdminUser, listAdminUsers, setUserActive, setUserRole } from '@/api/users'
 import { useMe } from '@/hooks/use-me'
 import type { AdminUser, Role } from '@/types/user'
@@ -55,13 +55,17 @@ export function AdminUsersPage() {
       title: 'Novo usuário',
       message: 'A pessoa entra com o Google, ou cria a senha em "Esqueci a senha".',
       fields: [
-        { key: 'name', label: 'Nome' },
-        { key: 'email', label: 'E-mail' },
-        { key: 'phone', label: 'Telefone (com 55 e DDD)', inputMode: 'numeric' },
+        { key: 'name', label: 'Nome', check: required('Informe o nome') },
+        {
+          key: 'email',
+          label: 'E-mail',
+          check: (v) => (/^\S+@\S+\.\S+$/.test(v.trim()) ? null : 'Informe um e-mail válido'),
+        },
+        { key: 'phone', label: 'Telefone (com 55 e DDD)', inputMode: 'numeric', check: required('Informe o telefone') },
       ],
       submitLabel: 'Criar',
       onSubmit: async (values) => {
-        await createAdminUser({ name: values.name, email: values.email, phone: values.phone })
+        await createAdminUser({ name: values.name, email: values.email.trim(), phone: values.phone })
         load()
       },
     })

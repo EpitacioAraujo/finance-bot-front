@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
+import { toast } from 'sonner'
 import { sendAudio, type ChatReply } from '@/api/chat'
 import { FINANCE_CHANGED } from '@/lib/events'
 
@@ -35,6 +36,8 @@ export function useRecorder() {
   // ficaria aberto até o teto de 60s.
   const stopped = useRef(false)
   const playing = useRef<HTMLAudioElement | null>(null)
+  // A janela fechou: o trecho gravado é descartado e nada mais toca.
+  const closed = useRef(false)
 
   const hush = useCallback(() => {
     playing.current?.pause()
@@ -53,11 +56,19 @@ export function useRecorder() {
     setAnalyser(null)
   }, [hush])
 
+  // Parar o microfone dispara o `onstop` do gravador, que enviaria o trecho:
+  // `closed` é o que o faz descartar.
+  const discard = useCallback(() => {
+    closed.current = true
+    release()
+  }, [release])
+
   const start = useCallback(async () => {
     if (state === 'recording' || state === 'sending') return
     // Apertar o microfone interrompe: ninguém fala por cima da resposta.
     hush()
     stopped.current = false
+    closed.current = false
     setReply(null)
     setError(null)
 
@@ -66,6 +77,11 @@ export function useRecorder() {
       media = await navigator.mediaDevices.getUserMedia({ audio: true })
     } catch {
       setState('denied')
+      return
+    }
+    // Fechou enquanto o navegador pedia permissão.
+    if (closed.current) {
+      media.getTracks().forEach((track) => track.stop())
       return
     }
     stream.current = media
@@ -85,6 +101,7 @@ export function useRecorder() {
       if (event.data.size > 0) chunks.push(event.data)
     }
     rec.onstop = () => {
+      if (closed.current) return
       const duration = Date.now() - startedAt.current
       const blob = new Blob(chunks, { type: mime || 'audio/webm' })
       release()
@@ -97,10 +114,16 @@ export function useRecorder() {
       setState('sending')
       sendAudio(blob)
         .then((data) => {
-          setReply(data)
-          setState('idle')
           // O assistente pode ter gravado algo: a tela do mês recarrega.
           window.dispatchEvent(new Event(FINANCE_CHANGED))
+          // Já enviado, o pedido não volta atrás: fechada a janela, ao menos
+          // um aviso diz o que foi feito.
+          if (closed.current) {
+            toast(data.reply, { duration: 15_000 })
+            return
+          }
+          setReply(data)
+          setState('idle')
           const audio = new Audio(`data:audio/mpeg;base64,${data.audio}`)
           playing.current = audio
           // ponytail: se o navegador barrar o autoplay, o texto fica na tela.
@@ -108,6 +131,10 @@ export function useRecorder() {
           void audio.play().catch(() => undefined)
         })
         .catch((err: unknown) => {
+          if (closed.current) {
+            toast.error('O assistente não conseguiu responder')
+            return
+          }
           setError(err instanceof Error ? err.message : 'Não deu para enviar')
           setState('error')
         })
@@ -126,7 +153,7 @@ export function useRecorder() {
     if (recorder.current?.state === 'recording') recorder.current.stop()
   }, [])
 
-  useEffect(() => release, [release])
+  useEffect(() => discard, [discard])
 
-  return { state, analyser, reply, error, start, stop, release }
+  return { state, analyser, reply, error, start, stop }
 }

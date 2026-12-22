@@ -14,8 +14,17 @@ export function createBill(data: {
 
 export function updateBill(
   id: string,
-  /** `lastMonth` ('2027-01') encerra a conta nesse mês; null tira o fim. */
-  data: { description?: string; predictedAmount?: number; lastMonth?: string | null },
+  /**
+   * `lastMonth` ('2027-01') encerra a conta nesse mês; null tira o fim.
+   * `dueDay` novo vale de `dueDayFrom` em diante; antes fica o dia antigo.
+   */
+  data: {
+    description?: string
+    predictedAmount?: number
+    lastMonth?: string | null
+    dueDay?: number
+    dueDayFrom?: string
+  },
 ): Promise<void> {
   return patch(`/bills/${id}`, data)
 }

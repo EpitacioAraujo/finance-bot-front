@@ -1,12 +1,7 @@
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import { Check, X } from 'lucide-react'
 import { NumericFormat } from 'react-number-format'
-import { toast } from 'sonner'
 import { cn } from '@/lib/utils'
-import { formatCurrency } from '@/lib/format'
-
-const input =
-  'h-7 w-full rounded border border-input bg-background px-1.5 text-sm outline-none focus:ring-1 focus:ring-ring'
 
 /**
  * Campo de dinheiro com máscara R$ 1.234,56. `value` e `onChange` trocam o
@@ -22,109 +17,42 @@ export function MoneyInput({
   onChange: (value: string) => void
   className?: string
   autoFocus?: boolean
-  onBlur?: () => void
-  onKeyDown?: (e: React.KeyboardEvent<HTMLInputElement>) => void
 }) {
   return (
-    <NumericFormat
-      {...rest}
-      value={value}
-      valueIsNumericString
-      onValueChange={(v) => onChange(v.value)}
-      thousandSeparator="."
-      decimalSeparator=","
-      prefix="R$ "
-      decimalScale={2}
-      fixedDecimalScale
-      allowNegative={false}
-      inputMode="decimal"
-      placeholder="R$ 0,00"
-      className={cn('tabular-nums', className)}
-    />
-  )
-}
-
-/**
- * Célula da planilha: mostra o valor, clicou vira input. Enter ou sair do campo
- * salva; Esc desiste. Sem `onSave` é só leitura.
- */
-export function Cell({
-  value,
-  onSave,
-  money,
-  className,
-  hint,
-  wrap,
-}: {
-  value: string | number
-  onSave?: (value: string) => Promise<unknown>
-  money?: boolean
-  className?: string
-  /** Dica no hover; sem ela, o próprio valor (útil quando o texto corta). */
-  hint?: string
-  wrap?: boolean
-}) {
-  const shown = money ? formatCurrency(Number(value)) : String(value)
-  const raw = String(value)
-  const [draft, setDraft] = useState<string | null>(null)
-
-  const save = async () => {
-    if (draft === null) return
-    const next = draft.trim()
-    setDraft(null)
-    if (!next || next === raw || !onSave) return
-    try {
-      await onSave(next)
-    } catch (err) {
-      toast.error(err instanceof Error ? err.message : 'Não deu para salvar')
-    }
-  }
-
-  const keys = (e: React.KeyboardEvent<HTMLInputElement>) => {
-    if (e.key === 'Enter') e.currentTarget.blur()
-    if (e.key === 'Escape') setDraft(null)
-  }
-
-  if (draft !== null && money) {
-    return (
-      <MoneyInput
-        autoFocus
-        className={cn(input, 'text-right', className)}
-        value={draft}
-        onChange={setDraft}
-        onBlur={save}
-        onKeyDown={keys}
-      />
-    )
-  }
-
-  if (draft !== null) {
-    return (
-      <input
-        autoFocus
-        className={cn(input, money && 'text-right tabular-nums', className)}
-        value={draft}
-        onChange={(e) => setDraft(e.target.value)}
-        onBlur={save}
-        onKeyDown={keys}
-      />
-    )
-  }
-
-  return (
+    // As duas casas já vêm cheias: sem selecionar tudo, digitar no fim não muda
+    // o valor. Fora do NumericFormat e no próximo tick, porque ele adia o
+    // próprio `onFocus` e reposiciona o cursor.
     <span
-      className={cn(
-        'block rounded px-1.5 py-0.5',
-        // Valor nunca corta; quem cede espaço é a descrição.
-        money ? 'text-right tabular-nums whitespace-nowrap' : wrap ? 'break-words' : 'truncate',
-        onSave && 'cursor-text hover:bg-muted',
-        className,
-      )}
-      // Texto cortado pelo `truncate` aparece inteiro no hover.
-      title={hint ?? shown}
-      onClick={() => onSave && setDraft(raw)}
+      className="contents"
+      // Clique com o mouse andando um pouco vira seleção parcial, e digitar por
+      // cima dela multiplica o valor: ao soltar, seleciona tudo de novo.
+      onMouseDown={(e) => {
+        const input = e.target as HTMLInputElement
+        if (document.activeElement === input) return
+        window.addEventListener('mouseup', () => setTimeout(() => input.select(), 20), { once: true })
+      }}
+      onFocus={(e) => {
+        const input = e.target as HTMLInputElement
+        setTimeout(() => input.select(), 20)
+      }}
     >
-      {shown}
+      <NumericFormat
+        {...rest}
+        value={value}
+        valueIsNumericString
+        onValueChange={(v) => onChange(v.value)}
+        thousandSeparator="."
+        decimalSeparator=","
+        // Sem isto o ponto vale como vírgula, e "1.500,00" vira R$ 1,50.
+        allowedDecimalSeparators={[',']}
+        prefix="R$ "
+        decimalScale={2}
+        fixedDecimalScale
+        allowNegative={false}
+        inputMode="decimal"
+        placeholder="R$ 0,00"
+        className={cn('tabular-nums', className)}
+      />
     </span>
   )
 }
@@ -142,7 +70,21 @@ export interface FormField {
   half?: boolean
   /** Some conforme o que já foi escolhido (ex.: dias só no cartão). */
   hidden?: (values: Record<string, string>) => boolean
+  /** Confere antes de enviar; devolve a mensagem de erro, ou null se está certo. */
+  check?: (value: string) => string | null
 }
+
+/** `check` de campo que não pode ficar vazio. */
+export const required = (message: string) => (value: string) => (value.trim() ? null : message)
+
+/** `check` de dinheiro: o backend recusa zero. */
+export const positive = (value: string) => (Number(value) > 0 ? null : 'Informe um valor maior que zero')
+
+/** `check` de número inteiro dentro de uma faixa (dia, parcelas). */
+export const between = (min: number, max: number) => (value: string) =>
+  /^\d{1,2}$/.test(value.trim()) && Number(value) >= min && Number(value) <= max
+    ? null
+    : `Use um número de ${min} a ${max}`
 
 export interface FormSpec {
   title: string
@@ -160,39 +102,78 @@ const field =
 
 /**
  * Todo cadastro e todo pagamento passam por aqui: título, campos com rótulo,
- * Cancelar e confirmar. Enter confirma, Esc ou clicar fora fecha.
+ * Cancelar e confirmar. Enter confirma, Esc ou clicar fora fecha — menos com
+ * algo digitado: aí só Cancelar e o X descartam.
  */
 export function FormModal({ spec, onClose }: { spec: FormSpec; onClose: () => void }) {
-  const [values, setValues] = useState<Record<string, string>>(() =>
+  const [initial] = useState<Record<string, string>>(() =>
     Object.fromEntries(
       spec.fields.map((f) => [f.key, f.initial ?? f.options?.[0]?.value ?? '']),
     ),
   )
+  const [values, setValues] = useState(initial)
   const [saving, setSaving] = useState(false)
+  const [errors, setErrors] = useState<Record<string, string>>({})
+  const [held, setHeld] = useState(false)
+  // No próprio modal: no celular um toast cobriria Cancelar e Salvar.
+  const [failure, setFailure] = useState<string | null>(null)
+  // Selecionar texto e soltar o mouse fora do modal também gera clique no fundo.
+  const pressedOutside = useRef(false)
+
+  // Dinheiro compara como número: a máscara devolve '120.00' para '120'.
+  const dirty = spec.fields.some((f) =>
+    f.type === 'money'
+      ? Number(values[f.key]) !== Number(initial[f.key])
+      : values[f.key] !== initial[f.key],
+  )
+
+  /** Só sai do modal por aqui se não houver nada digitado a perder. */
+  const leave = (next: () => void) => {
+    if (saving) return
+    if (dirty) setHeld(true)
+    else next()
+  }
 
   const submit = async () => {
+    const found: Record<string, string> = {}
+    for (const f of spec.fields) {
+      const message = f.hidden?.(values) ? null : f.check?.(values[f.key])
+      if (message) found[f.key] = message
+    }
+    setErrors(found)
+    if (Object.keys(found).length > 0) return
+
+    setFailure(null)
     setSaving(true)
     try {
       await spec.onSubmit(values)
       onClose()
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : 'Não deu para salvar')
+      setFailure(err instanceof Error ? err.message : 'Não deu para salvar')
     } finally {
       setSaving(false)
     }
   }
 
-  const set = (key: string, value: string) => setValues({ ...values, [key]: value })
+  const set = (key: string, value: string) => {
+    setValues({ ...values, [key]: value })
+    setErrors({ ...errors, [key]: '' })
+  }
 
   return (
     <div
       className="fixed inset-0 z-50 flex items-end justify-center bg-black/50 sm:items-center sm:p-4"
-      onClick={() => !saving && onClose()}
+      onPointerDown={(e) => {
+        pressedOutside.current = e.target === e.currentTarget
+      }}
+      onClick={(e) => {
+        if (pressedOutside.current && e.target === e.currentTarget) leave(onClose)
+      }}
     >
       <form
         className="flex w-full max-w-md flex-col gap-4 rounded-t-xl bg-card p-5 shadow-xl sm:rounded-xl"
-        onClick={(e) => e.stopPropagation()}
-        onKeyDown={(e) => e.key === 'Escape' && !saving && onClose()}
+        noValidate
+        onKeyDown={(e) => e.key === 'Escape' && leave(onClose)}
         onSubmit={(e) => {
           e.preventDefault()
           submit()
@@ -203,7 +184,9 @@ export function FormModal({ spec, onClose }: { spec: FormSpec; onClose: () => vo
           <button
             type="button"
             aria-label="Fechar"
-            className="text-muted-foreground hover:text-foreground"
+            className="text-muted-foreground hover:text-foreground disabled:opacity-50"
+            // Fechar no meio do salvamento deixaria ele fechar o modal seguinte.
+            disabled={saving}
             onClick={onClose}
           >
             <X className="size-4" />
@@ -248,9 +231,26 @@ export function FormModal({ spec, onClose }: { spec: FormSpec; onClose: () => vo
                       onChange={(e) => set(f.key, e.target.value)}
                     />
                   )}
+                  {errors[f.key] && (
+                    <span role="alert" className="text-xs text-red-600 dark:text-red-400">
+                      {errors[f.key]}
+                    </span>
+                  )}
                 </label>
               ))}
           </div>
+        )}
+
+        {failure && (
+          <p role="alert" className="text-sm text-red-600 dark:text-red-400">
+            {failure}
+          </p>
+        )}
+
+        {held && dirty && (
+          <p role="alert" className="text-xs text-amber-700 dark:text-amber-400">
+            Há alterações não salvas. Salve ou use Cancelar para descartar.
+          </p>
         )}
 
         <div className="flex flex-wrap justify-end gap-2 pt-1">
@@ -260,7 +260,7 @@ export function FormModal({ spec, onClose }: { spec: FormSpec; onClose: () => vo
               type="button"
               className={cn('h-9 px-2 text-sm text-red-600 hover:underline', i === 0 && 'mr-auto')}
               disabled={saving}
-              onClick={action.onClick}
+              onClick={() => leave(action.onClick)}
             >
               {action.label}
             </button>
