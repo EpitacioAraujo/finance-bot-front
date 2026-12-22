@@ -52,3 +52,13 @@ export function parseMoney(text: string): string | null {
   if (!single || (!mixed && decimals > 2)) return clean.replace(/[.,]/g, '')
   return `${clean.slice(0, last).replace(/[.,]/g, '') || '0'}.${clean.slice(last + 1)}`
 }
+
+/**
+ * Telefone digitado → '5511912345678', ou null se não é um número brasileiro
+ * com DDD. Sem o 55 (10 ou 11 dígitos), completa: é o caso comum de quem digita.
+ */
+export function brazilianPhone(text: string): string | null {
+  const digits = text.replace(/\D/g, '')
+  if (/^\d{10,11}$/.test(digits)) return `55${digits}`
+  return /^55\d{10,11}$/.test(digits) ? digits : null
+}

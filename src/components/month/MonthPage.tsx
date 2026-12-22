@@ -1,13 +1,14 @@
 import { Fragment, useCallback, useEffect, useRef, useState } from 'react'
-import { Link, useSearchParams } from 'react-router-dom'
-import { Check, ChevronRight, List, LogOut, Shield, Moon, Plus, Scale, Sun, Undo2, X } from 'lucide-react'
+import { Link, useNavigate, useSearchParams } from 'react-router-dom'
+import { Check, ChevronRight, EllipsisVertical, List, LogOut, Shield, Moon, Pencil, Plus, Scale, Sun, Undo2, X } from 'lucide-react'
 import { toast } from 'sonner'
 import { Button, buttonVariants } from '@/components/ui/button'
+import { ActionMenu } from '@/components/ui/menu'
 import { MonthSelector } from '@/components/MonthSelector'
 import { getMonth } from '@/api/month'
 import { createBill, deleteBill, payBill, updateBill } from '@/api/bills'
 import { createTransaction, deleteTransaction, updateTransaction } from '@/api/transactions'
-import { createPaymentMethod } from '@/api/payment-methods'
+import { createPaymentMethod, updatePaymentMethod } from '@/api/payment-methods'
 import { useTheme } from '@/hooks/use-theme'
 import { useMe } from '@/hooks/use-me'
 import { useClerk } from '@clerk/react'
@@ -91,6 +92,7 @@ export function MonthPage() {
   const { theme, toggle } = useTheme()
   const { signOut } = useClerk()
   const me = useMe()
+  const navigate = useNavigate()
   const [searchParams, setSearchParams] = useSearchParams()
   const param = searchParams.get('competencia') ?? ''
   const competencia = /^\d{4}-(0[1-9]|1[0-2])$/.test(param) ? param : competenciaAtual()
@@ -150,10 +152,10 @@ export function MonthPage() {
   const defaultDate = ({ from, to }: { from: string; to: string }) =>
     today >= from && today <= to ? today : from
 
-  /** Avisa o que foi criado. Fora do mês aberto, diz onde está e leva até lá. */
-  const created = (name: string, monthOf?: string) =>
+  /** Avisa o que foi gravado. Fora do mês aberto, diz onde está e leva até lá. */
+  const created = (name: string, monthOf?: string, done = 'criado') =>
     toast.success(
-      `"${name.trim()}" criado`,
+      `"${name.trim()}" ${done}`,
       !monthOf || monthOf === current.current.competencia
         ? undefined
         : {
@@ -178,6 +180,8 @@ export function MonthPage() {
       .map((method) => ({ value: method.id, label: method.description }))
   const cashMethods = methodOptions(false)
   const creditMethods = methodOptions(true)
+  const methodId = (description: string) =>
+    month?.paymentMethods.find((method) => method.description === description)?.id
   const kindOf = (id: string) => month?.paymentMethods.find((method) => method.id === id)?.kind
 
   const toggleCard = (id: string) =>
@@ -190,7 +194,8 @@ export function MonthPage() {
 
   const newBill = () =>
     setForm({
-      title: 'Nova conta',
+      title: 'Nova conta mensal',
+      message: 'Repete todo mês, fora do cartão (aluguel, energia, salário…).',
       fields: [
         { key: 'description', label: 'Descrição', check: required('Informe a descrição') },
         {
@@ -221,8 +226,8 @@ export function MonthPage() {
 
   const newRecurring = (cardId?: string) =>
     setForm({
-      title: 'Nova recorrência',
-      message: 'Cobrança que cai sozinha no cartão todo mês (academia, streaming…).',
+      title: 'Nova recorrência no cartão',
+      message: 'Repete todo mês e cai sozinha na fatura (academia, streaming…).',
       fields: [
         { key: 'description', label: 'Descrição', check: required('Informe a descrição') },
         { key: 'day', label: 'Dia da cobrança', half: true, initial: '10', inputMode: 'numeric', check: between(1, 31) },
@@ -339,10 +344,16 @@ export function MonthPage() {
   }
 
   const addButton = (label: string, onClick: () => void, text?: string) => (
-    <Button variant={text ? 'outline' : 'ghost'} size={text ? 'xs' : 'icon-xs'} className="shrink-0" aria-label={label} title={label} onClick={onClick}>
+    <Button
+      variant={text ? 'outline' : 'ghost'}
+      size={text ? 'xs' : 'icon-xs'}
+      className={cn('shrink-0', text ? 'max-lg:h-10 max-lg:px-3' : 'max-lg:size-11')}
+      aria-label={label}
+      title={label}
+      onClick={onClick}
+    >
       <Plus className="size-3.5" />
-      {/* No celular fica só o +: o texto empurrava a página para o lado. */}
-      {text && <span className="max-sm:hidden">{text}</span>}
+      {text}
     </Button>
   )
 
@@ -355,6 +366,9 @@ export function MonthPage() {
   const row = (line: MonthLine, kind: LineAction | null, meta?: string) => {
     const bill = line.billId !== null && (kind !== null || line.transactionId === null)
     const pending = line.status === 'pending'
+    const overdue = kind !== null && pending && line.date < today
+    // Recorrência já cobrada no cartão: a linha é a compra, a conta segue por trás.
+    const charged = !bill && line.billId !== null
     const sub =
       [
         meta ?? (line.tranche ? `parcela ${line.tranche}` : kind === null && !line.transactionId ? 'previsto' : null),
@@ -414,15 +428,18 @@ export function MonthPage() {
 
     const remove = () => {
       if (bill) return line.bill!.recurring ? endBill() : deleteAll()
-      const message = line.tranche
-        ? `Remover "${line.description}" e todas as parcelas?`
-        : `Remover "${line.description}"?`
+      const message = charged
+        ? `Apaga só esta cobrança de "${line.description}". A recorrência continua, e o mês dela volta a ficar previsto.`
+        : line.tranche
+          ? `Remover "${line.description}" e todas as parcelas?`
+          : `Remover "${line.description}"?`
       setForm({
-        title: 'Remover',
+        title: charged ? 'Remover cobrança' : 'Remover',
         message,
         fields: [],
         submitLabel: 'Remover',
         destructive: true,
+        actions: charged && line.bill?.recurring ? [{ label: 'Encerrar a recorrência', onClick: endBill }] : [],
         onSubmit: () => run(deleteTransaction(line.transactionId!)),
       })
     }
@@ -446,6 +463,19 @@ export function MonthPage() {
       // mostra o campo: o dia de lá pode não ser o que vale hoje.
       const dueDayFrom = line.date.slice(0, 7)
       const dueDay = forecast && dueDayFrom >= competenciaAtual() ? line.bill!.dueDay : null
+      // Conta paga guarda a data do pagamento; conta pendente tem dia, não data.
+      const date = forecast ? null : (line.paidDate ?? line.date)
+      // Conta não troca entre cartão e fora dele: o que já foi pago do outro lado
+      // sumiria da lista. Parcela só existe no cartão. A forma usada num pagamento
+      // não vem na linha, então na conta paga não dá para editar.
+      const method = methodId(line.paymentMethod)
+      const credit = method !== undefined && kindOf(method) === 'credit'
+      const methods =
+        method === undefined || (bill && !forecast)
+          ? []
+          : line.billId !== null || line.tranche
+            ? methodOptions(credit)
+            : [...cashMethods, ...creditMethods]
       setForm({
         title: line.description,
         message: sub ?? undefined,
@@ -457,12 +487,26 @@ export function MonthPage() {
             : [
                 {
                   key: 'amount',
-                  label: forecast ? 'Valor previsto (todos os meses)' : 'Valor',
+                  label: !forecast ? 'Valor' : line.bill!.recurring ? 'Valor previsto (todos os meses)' : 'Valor previsto',
                   type: 'money' as const,
                   initial: String(line.amount),
                   check: positive,
                 },
               ]),
+          ...(date
+            ? [
+                {
+                  key: 'date',
+                  label: bill ? 'Data do pagamento' : line.tranche ? 'Data da compra' : 'Data',
+                  type: 'date' as const,
+                  initial: date,
+                  check: required('Informe a data'),
+                },
+              ]
+            : []),
+          ...(methods.length > 1
+            ? [{ key: 'paymentMethodId', label: credit && line.billId ? 'Cartão' : 'Forma de pagamento', initial: method, options: methods }]
+            : []),
           ...(dueDay
             ? [
                 {
@@ -477,26 +521,36 @@ export function MonthPage() {
         submitLabel: 'Salvar',
         actions: [
           ...(words && !pending ? [{ label: `Desfazer ${words.undo}`, onClick: undo }] : []),
-          { label: bill && line.bill!.recurring ? 'Encerrar ou excluir' : 'Remover', onClick: remove },
+          { label: bill && line.bill!.recurring ? 'Encerrar ou excluir' : charged ? 'Remover cobrança' : 'Remover', onClick: remove },
         ],
         onSubmit: async (v) => {
           const description = v.description.trim()
           const renamed = description !== line.description ? { description } : {}
           const amount = !line.tranche && Number(v.amount) !== line.amount ? Number(v.amount) : undefined
+          const moved =
+            methods.length > 1 && v.paymentMethodId !== method ? { paymentMethodId: v.paymentMethodId } : {}
+          const redated = date && v.date !== date ? { date: v.date } : {}
           const writes: Promise<unknown>[] = []
           if (bill) {
             const changes = {
               ...renamed,
+              ...moved,
               ...(forecast && amount !== undefined && { predictedAmount: amount }),
               ...(dueDay && Number(v.dueDay) !== dueDay && { dueDay: Number(v.dueDay), dueDayFrom }),
             }
             if (Object.keys(changes).length > 0) writes.push(updateBill(line.billId!, changes))
           }
           if (!forecast) {
-            const changes = { ...(!bill && renamed), ...(amount !== undefined && { amount }) }
+            const changes = { ...(!bill && { ...renamed, ...moved }), ...redated, ...(amount !== undefined && { amount }) }
             if (Object.keys(changes).length > 0) writes.push(updateTransaction(line.transactionId!, changes))
           }
-          if (writes.length > 0) await run(Promise.all(writes))
+          if (writes.length === 0) return
+          await run(Promise.all(writes))
+          // Data ou cartão novos podem levar a compra para outro mês: diz qual.
+          if (!bill && !line.tranche && method) {
+            const monthOf = entryMonth(v.date, moved.paymentMethodId ?? method)
+            if (monthOf !== current.current.competencia) created(description, monthOf, 'salvo')
+          }
         },
       })
     }
@@ -506,7 +560,7 @@ export function MonthPage() {
       <Button
         variant="outline"
         size="xs"
-        className="w-20 lg:w-24"
+        className="max-lg:h-10 max-lg:w-24 lg:w-28"
         onClick={(e) => {
           e.stopPropagation()
           pay(line, kind!)
@@ -516,7 +570,7 @@ export function MonthPage() {
       </Button>
     ) : (
       <span
-        className="flex items-center justify-end gap-1 whitespace-nowrap text-xs text-green-600 lg:w-24 dark:text-green-400"
+        className="flex items-center justify-end gap-1 whitespace-nowrap text-xs text-green-700 lg:w-28 dark:text-green-400"
         title={`${words.done} em ${shortDate(line.paidDate ?? line.date)}`}
       >
         <Check className="size-3.5" />
@@ -525,7 +579,7 @@ export function MonthPage() {
           <button
             aria-label={`Desfazer ${words.undo} de ${line.description}`}
             title={`Desfazer ${words.undo}`}
-            className="text-muted-foreground hover:text-foreground"
+            className="flex size-6 items-center justify-center text-muted-foreground hover:text-foreground"
             onClick={(e) => {
               e.stopPropagation()
               undo()
@@ -548,7 +602,16 @@ export function MonthPage() {
           <button type="button" title="Editar" className="block max-w-full break-words px-1.5 py-0.5 text-left">
             {line.description}
           </button>
-          {sub && <div className="break-words px-1.5 text-xs text-muted-foreground">{sub}</div>}
+          {(sub || overdue) && (
+            <div className="break-words px-1.5 text-xs text-muted-foreground">
+              {sub}
+              {overdue && (
+                <span className="font-medium text-red-700 dark:text-red-400">
+                  {sub && ' · '}venceu em {shortDate(line.date)}
+                </span>
+              )}
+            </div>
+          )}
         </div>
         {/* Celular: valor em cima, botão ou selo embaixo, tudo à direita. */}
         <div className="flex shrink-0 items-center gap-2 max-lg:flex-col max-lg:items-end max-lg:gap-0.5">
@@ -566,7 +629,7 @@ export function MonthPage() {
           <button
             aria-label={`Remover ${line.description}`}
             title={bill && line.bill!.recurring ? 'Encerrar ou excluir' : 'Remover'}
-            className="w-4 text-muted-foreground/40 hover:text-red-500"
+            className="flex size-6 items-center justify-center text-muted-foreground hover:text-red-600 dark:hover:text-red-400"
             onClick={(e) => {
               e.stopPropagation()
               remove()
@@ -604,6 +667,21 @@ export function MonthPage() {
     </div>
   )
 
+  const renameCard = (c: CardGroup) =>
+    setForm({
+      title: 'Renomear cartão',
+      fields: [
+        { key: 'description', label: 'Nome', initial: c.paymentMethod.description, check: required('Informe o nome') },
+      ],
+      submitLabel: 'Salvar',
+      onSubmit: async (v) => {
+        const description = v.description.trim()
+        if (description !== c.paymentMethod.description) {
+          await run(updatePaymentMethod(c.paymentMethod.id, { description }))
+        }
+      },
+    })
+
   const card = (c: CardGroup) => {
     const open = expanded.has(c.paymentMethod.id)
     const badge = (
@@ -611,9 +689,9 @@ export function MonthPage() {
         className={cn(
           'rounded-full px-2 py-0.5 text-xs',
           c.status === 'paid'
-            ? 'bg-green-500/10 text-green-600 dark:text-green-400'
+            ? 'bg-green-500/10 text-green-700 dark:text-green-400'
             : c.status === 'closed'
-              ? 'bg-amber-500/10 text-amber-600 dark:text-amber-400'
+              ? 'bg-amber-500/10 text-amber-700 dark:text-amber-400'
               : 'bg-muted text-muted-foreground',
         )}
       >
@@ -647,12 +725,23 @@ export function MonthPage() {
         {open && (
           <div className="ml-5 border-l border-border pl-3">
             {list(
-              c.items.map((item) => row(cardLine(item, c), null, item.kind === 'recurring' ? recurringMeta(item) : undefined)),
+              c.items.map((item) =>
+                row(
+                  cardLine(item, c),
+                  null,
+                  item.kind === 'recurring'
+                    ? recurringMeta(item)
+                    : [shortDate(item.date), item.tranche && `parcela ${item.tranche}`].filter(Boolean).join(' · '),
+                ),
+              ),
               'Nada nesta fatura.',
             )}
-            <div className="py-1">
-              <Button variant="ghost" size="xs" onClick={() => newRecurring(c.paymentMethod.id)}>
+            <div className="flex flex-wrap gap-1 py-1">
+              <Button variant="ghost" size="xs" className="max-lg:h-10" onClick={() => newRecurring(c.paymentMethod.id)}>
                 <Plus className="size-3.5" /> Recorrência
+              </Button>
+              <Button variant="ghost" size="xs" className="max-lg:h-10" onClick={() => renameCard(c)}>
+                <Pencil className="size-3.5" /> Renomear cartão
               </Button>
             </div>
           </div>
@@ -691,7 +780,28 @@ export function MonthPage() {
           month={competencia}
           onChange={(v) => setSearchParams(v ? { competencia: v } : {})}
         />
-        <div className="flex items-center justify-self-end">
+        {/* Celular: num menu só, para Sair não ficar colado no resto. */}
+        <div className="justify-self-end lg:hidden">
+          <ActionMenu
+            trigger={
+              <Button variant="ghost" size="icon-sm" className="size-11" aria-label="Mais opções">
+                <EllipsisVertical className="size-4" />
+              </Button>
+            }
+            items={[
+              ...(me && me.role !== 'user'
+                ? [{ label: 'Usuários', icon: <Shield />, onClick: () => void navigate('/admin') }]
+                : []),
+              {
+                label: theme === 'light' ? 'Tema escuro' : 'Tema claro',
+                icon: theme === 'light' ? <Moon /> : <Sun />,
+                onClick: toggle,
+              },
+              { label: 'Sair', icon: <LogOut />, onClick: () => void signOut() },
+            ]}
+          />
+        </div>
+        <div className="flex items-center gap-1 justify-self-end max-lg:hidden">
           {me && me.role !== 'user' && (
             <Link to="/admin" className={buttonVariants({ variant: 'ghost', size: 'icon-sm' })} aria-label="Admin">
               <Shield className="size-4" />
@@ -745,6 +855,15 @@ export function MonthPage() {
   }
   const { planned, actual } = month.totals
 
+  const additions = [
+    ...(month.paymentMethods.length > 0 ? [{ label: 'Novo gasto', text: 'Gasto', onClick: () => newEntry() }] : []),
+    ...(cashMethods.length > 0 ? [{ label: 'Nova conta mensal', text: 'Conta mensal', onClick: newBill }] : []),
+    ...(creditMethods.length > 0
+      ? [{ label: 'Nova recorrência no cartão', text: 'Recorrência no cartão', onClick: () => newRecurring() }]
+      : []),
+    { label: 'Nova forma de pagamento', text: 'Forma de pagamento', onClick: newMethod },
+  ]
+
   return (
     <div className="flex flex-col gap-5 max-lg:pb-20">
       {header}
@@ -770,10 +889,21 @@ export function MonthPage() {
           {block(
             'Lançamentos',
             <>
-              {cashMethods.length > 0 && addButton('Nova conta', newBill, 'Conta')}
-              {creditMethods.length > 0 && addButton('Nova recorrência no cartão', () => newRecurring(), 'Recorrência')}
-              {month.paymentMethods.length > 0 && addButton('Novo gasto', () => newEntry(), 'Gasto')}
-              {addButton('Nova forma de pagamento', newMethod, 'Forma de pagamento')}
+              <div className="sm:hidden">
+                <ActionMenu
+                  trigger={
+                    <Button variant="outline" size="xs" className="h-10 px-3">
+                      <Plus className="size-3.5" /> Adicionar
+                    </Button>
+                  }
+                  items={additions.map(({ text, onClick }) => ({ label: text, onClick }))}
+                />
+              </div>
+              <div className="flex flex-wrap gap-2 max-sm:hidden">
+                {additions.map(({ label, text, onClick }) => (
+                  <Fragment key={text}>{addButton(label, onClick, text)}</Fragment>
+                ))}
+              </div>
             </>,
             <>
               {month.paymentMethods.length === 0 && (
@@ -795,7 +925,8 @@ export function MonthPage() {
                   row(
                     line,
                     line.type === TransactionType.Income ? 'receive' : 'pay',
-                    line.bill?.dueDay ? `dia ${line.bill.dueDay}` : undefined,
+                    // Conta única ou anual não tem dia fixo: mostra a data.
+                    line.bill?.dueDay ? `dia ${line.bill.dueDay}` : `vence em ${shortDate(line.date)}`,
                   ),
                 ),
                 'Nenhuma conta neste mês.',
@@ -817,7 +948,7 @@ export function MonthPage() {
               {(['Previsto', 'Efetivo'] as const).map((label, i) => (
                 <button
                   key={label}
-                  className={cn('rounded px-2.5 py-1', balanceView === i ? 'bg-primary text-primary-foreground' : 'text-muted-foreground')}
+                  className={cn('rounded px-3 py-3', balanceView === i ? 'bg-primary text-primary-foreground' : 'text-muted-foreground')}
                   onClick={() => setBalanceView(i as 0 | 1)}
                 >
                   {label}
@@ -868,12 +999,14 @@ export function MonthPage() {
         </div>
       </div>
 
-      <nav className="fixed inset-x-0 bottom-0 z-30 grid grid-cols-2 border-t border-border bg-background/95 pb-[env(safe-area-inset-bottom)] backdrop-blur lg:hidden">
+      <nav className="fixed inset-x-0 bottom-0 z-30 grid grid-cols-[1fr_5rem_1fr] border-t border-border bg-background/95 pb-[env(safe-area-inset-bottom)] backdrop-blur lg:hidden">
         {TABS.map(([key, label, Icon]) => (
           <button
             key={key}
             className={cn(
               'flex flex-col items-center gap-0.5 py-2 text-xs',
+              // O centro é do botão de voz, que flutua por cima (`VoiceFab`).
+              key === 'balance' && 'col-start-3',
               tab === key ? 'font-medium text-primary' : 'text-muted-foreground',
             )}
             onClick={() => {

@@ -14,7 +14,7 @@ export function createTransaction(data: {
 
 export function updateTransaction(
   id: string,
-  data: { description?: string; amount?: number },
+  data: { description?: string; amount?: number; date?: string; paymentMethodId?: string },
 ): Promise<void> {
   return patch(`/transactions/${id}`, data)
 }

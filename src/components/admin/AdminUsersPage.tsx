@@ -5,6 +5,7 @@ import { toast } from 'sonner'
 import { Button, buttonVariants } from '@/components/ui/button'
 import { FormModal, required, type FormSpec } from '@/components/month/SheetCells'
 import { createAdminUser, listAdminUsers, setUserActive, setUserRole } from '@/api/users'
+import { brazilianPhone } from '@/lib/format'
 import { useMe } from '@/hooks/use-me'
 import type { AdminUser, Role } from '@/types/user'
 
@@ -34,14 +35,45 @@ export function AdminUsersPage() {
   }, [])
   useEffect(load, [load])
 
-  const run = async (action: Promise<unknown>) => {
-    try {
-      await action
-      load()
-    } catch (err) {
-      toast.error(err instanceof Error ? err.message : 'Não deu para salvar')
-    }
-  }
+  /** Tira ou dá acesso a outra pessoa: confirma antes, e o modal mostra o erro. */
+  const confirm = (spec: Pick<FormSpec, 'title' | 'message' | 'submitLabel' | 'destructive'>, action: () => Promise<unknown>, done: string) =>
+    setForm({
+      ...spec,
+      fields: [],
+      onSubmit: async () => {
+        await action()
+        load()
+        toast.success(done)
+      },
+    })
+
+  const toggleActive = (user: AdminUser) =>
+    confirm(
+      user.active
+        ? {
+            title: `Desativar ${user.name}`,
+            message: 'A pessoa perde o acesso ao app e ao bot. Os dados dela continuam, e dá para reativar.',
+            submitLabel: 'Desativar',
+            destructive: true,
+          }
+        : { title: `Ativar ${user.name}`, message: 'A pessoa volta a ter acesso ao app e ao bot.', submitLabel: 'Ativar' },
+      () => setUserActive(user.id, !user.active),
+      `${user.name} ${user.active ? 'desativado' : 'ativado'}`,
+    )
+
+  const changeRole = (user: AdminUser, role: 'user' | 'admin') =>
+    confirm(
+      {
+        title: role === 'admin' ? `Tornar ${user.name} admin` : `Tirar o admin de ${user.name}`,
+        message:
+          role === 'admin'
+            ? 'Admin cria usuários e ativa ou desativa o acesso deles.'
+            : 'A pessoa volta a ser usuário comum e perde o painel de usuários.',
+        submitLabel: 'Confirmar',
+      },
+      () => setUserRole(user.id, role),
+      `${user.name} agora é ${ROLE_LABEL[role].toLowerCase()}`,
+    )
 
   // Super admin mexe em todos menos em si; admin só em quem é usuário comum.
   const canEdit = (user: AdminUser) =>
@@ -61,11 +93,17 @@ export function AdminUsersPage() {
           label: 'E-mail',
           check: (v) => (/^\S+@\S+\.\S+$/.test(v.trim()) ? null : 'Informe um e-mail válido'),
         },
-        { key: 'phone', label: 'Telefone (com 55 e DDD)', inputMode: 'numeric', check: required('Informe o telefone') },
+        {
+          key: 'phone',
+          label: 'Telefone com DDD',
+          inputMode: 'numeric',
+          check: (v) => (brazilianPhone(v) ? null : 'Informe DDD e número, ex.: 11 91234-5678'),
+        },
       ],
       submitLabel: 'Criar',
       onSubmit: async (values) => {
-        await createAdminUser({ name: values.name, email: values.email.trim(), phone: values.phone })
+        await createAdminUser({ name: values.name, email: values.email.trim(), phone: brazilianPhone(values.phone)! })
+        toast.success(`"${values.name.trim()}" criado`)
         load()
       },
     })
@@ -74,12 +112,12 @@ export function AdminUsersPage() {
     <div className="flex flex-col gap-4">
       <header className="flex items-center justify-between gap-2">
         <div className="flex items-center gap-2">
-          <Link to="/" className={buttonVariants({ variant: 'ghost', size: 'icon-sm' })} aria-label="Voltar">
+          <Link to="/" className={buttonVariants({ variant: 'ghost', size: 'icon-sm', className: 'max-lg:size-11' })} aria-label="Voltar">
             <ArrowLeft className="size-4" />
           </Link>
           <h1 className="text-lg font-semibold">Usuários</h1>
         </div>
-        <Button size="sm" onClick={openCreate}>
+        <Button size="sm" className="max-lg:h-11" onClick={openCreate}>
           <Plus className="size-4" /> Novo usuário
         </Button>
       </header>
@@ -109,11 +147,10 @@ export function AdminUsersPage() {
                   <td className="px-3 py-2">
                     {me?.role === 'super_admin' && canEdit(user) ? (
                       <select
-                        className="h-7 rounded-md border border-input bg-background px-2 text-sm"
+                        aria-label={`Papel de ${user.name}`}
+                        className="h-11 rounded-md border border-input bg-background px-2 text-base sm:h-8 sm:text-sm"
                         value={user.role}
-                        onChange={(e) =>
-                          run(setUserRole(user.id, e.target.value as 'user' | 'admin'))
-                        }
+                        onChange={(e) => changeRole(user, e.target.value as 'user' | 'admin')}
                       >
                         <option value="user">{ROLE_LABEL.user}</option>
                         <option value="admin">{ROLE_LABEL.admin}</option>
@@ -126,13 +163,11 @@ export function AdminUsersPage() {
                   <td className="px-3 py-2">
                     <input
                       type="checkbox"
-                      className="size-4 accent-primary"
+                      className="size-5 accent-primary"
                       checked={user.active}
                       disabled={!canEdit(user)}
-                      aria-label={user.active ? 'Desativar' : 'Ativar'}
-                      onChange={(e) =>
-                        run(setUserActive(user.id, e.target.checked))
-                      }
+                      aria-label={`${user.active ? 'Desativar' : 'Ativar'} ${user.name}`}
+                      onChange={() => toggleActive(user)}
                     />
                   </td>
                 </tr>

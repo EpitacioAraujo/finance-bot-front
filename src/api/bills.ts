@@ -24,6 +24,7 @@ export function updateBill(
     lastMonth?: string | null
     dueDay?: number
     dueDayFrom?: string
+    paymentMethodId?: string
   },
 ): Promise<void> {
   return patch(`/bills/${id}`, data)

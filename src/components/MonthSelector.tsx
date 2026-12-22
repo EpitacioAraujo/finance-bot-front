@@ -32,14 +32,14 @@ export function MonthSelector({ month, onChange }: MonthSelectorProps) {
   }
 
   return (
-    <div className="flex items-center gap-5">
-      <Button variant="ghost" size="icon-sm" onClick={goToPrev} aria-label="Mes anterior">
+    <div className="flex items-center lg:gap-5">
+      <Button variant="ghost" size="icon-sm" className="max-lg:size-11" onClick={goToPrev} aria-label="Mês anterior">
         <ChevronLeft className="size-4" />
       </Button>
       <span className="text-base font-medium whitespace-nowrap md:text-lg">
         {label}
       </span>
-      <Button variant="ghost" size="icon-sm" onClick={goToNext} aria-label="Proximo mes">
+      <Button variant="ghost" size="icon-sm" className="max-lg:size-11" onClick={goToNext} aria-label="Próximo mês">
         <ChevronRight className="size-4" />
       </Button>
     </div>

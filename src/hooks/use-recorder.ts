@@ -17,8 +17,8 @@ const pickMime = (): string =>
   ) ?? ''
 
 /**
- * Segurar para falar: `start` no pointerdown, `stop` no pointerup. Ao soltar,
- * sobe o áudio, espera a resposta e toca de volta — sem fila, sem polling.
+ * `start` começa a gravar e `stop` envia; segurar ou tocar é com quem chama. Ao
+ * parar, sobe o áudio, espera a resposta e toca de volta — sem fila, sem polling.
  */
 export function useRecorder() {
   const [state, setState] = useState<VoiceState>('idle')
@@ -35,6 +35,8 @@ export function useRecorder() {
   // soltar nesse meio-tempo, `stop` não tem o que parar — sem isto o microfone
   // ficaria aberto até o teto de 60s.
   const stopped = useRef(false)
+  // Tocar de novo durante o pedido de permissão abriria dois microfones.
+  const asking = useRef(false)
   const playing = useRef<HTMLAudioElement | null>(null)
   // A janela fechou: o trecho gravado é descartado e nada mais toca.
   const closed = useRef(false)
@@ -69,15 +71,19 @@ export function useRecorder() {
     hush()
     stopped.current = false
     closed.current = false
+    if (asking.current) return
     setReply(null)
     setError(null)
 
     let media: MediaStream
+    asking.current = true
     try {
       media = await navigator.mediaDevices.getUserMedia({ audio: true })
     } catch {
       setState('denied')
       return
+    } finally {
+      asking.current = false
     }
     // Fechou enquanto o navegador pedia permissão.
     if (closed.current) {

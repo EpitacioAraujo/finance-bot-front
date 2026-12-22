@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { flushSync } from 'react-dom'
+import { Dialog } from '@base-ui/react/dialog'
 import { Check, X } from 'lucide-react'
 import { NumericFormat } from 'react-number-format'
 import { cn } from '@/lib/utils'
@@ -13,12 +14,10 @@ export function MoneyInput({
   value,
   onChange,
   className,
-  ...rest
 }: {
   value: string
   onChange: (value: string) => void
   className?: string
-  autoFocus?: boolean
 }) {
   const wrapper = useRef<HTMLSpanElement>(null)
   const change = useRef(onChange)
@@ -98,7 +97,6 @@ export function MoneyInput({
       }}
     >
       <NumericFormat
-        {...rest}
         value={value}
         valueIsNumericString
         onValueChange={(v) => onChange(v.value)}
@@ -156,8 +154,9 @@ export interface FormSpec {
   onSubmit: (values: Record<string, string>) => Promise<unknown>
 }
 
+// 16px no celular: abaixo disso o Safari do iPhone dá zoom ao focar.
 const field =
-  'h-10 w-full rounded-md border border-input bg-background px-3 text-sm outline-none focus:ring-2 focus:ring-ring/50'
+  'h-10 w-full rounded-md border border-input bg-background px-3 text-base outline-none focus:ring-2 sm:text-sm focus:ring-ring/50'
 
 /**
  * Todo cadastro e todo pagamento passam por aqui: título, campos com rótulo,
@@ -176,8 +175,7 @@ export function FormModal({ spec, onClose }: { spec: FormSpec; onClose: () => vo
   const [held, setHeld] = useState(false)
   // No próprio modal: no celular um toast cobriria Cancelar e Salvar.
   const [failure, setFailure] = useState<string | null>(null)
-  // Selecionar texto e soltar o mouse fora do modal também gera clique no fundo.
-  const pressedOutside = useRef(false)
+  const popup = useRef<HTMLDivElement>(null)
 
   // Dinheiro compara como número: a máscara devolve '120.00' para '120'.
   const dirty = spec.fields.some((f) =>
@@ -220,131 +218,140 @@ export function FormModal({ spec, onClose }: { spec: FormSpec; onClose: () => vo
   }
 
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-end justify-center bg-black/50 sm:items-center sm:p-4"
-      onPointerDown={(e) => {
-        pressedOutside.current = e.target === e.currentTarget
-      }}
-      onClick={(e) => {
-        if (pressedOutside.current && e.target === e.currentTarget) leave(onClose)
-      }}
-    >
-      <form
-        className="flex w-full max-w-md flex-col gap-4 rounded-t-xl bg-card p-5 shadow-xl sm:rounded-xl"
-        noValidate
-        onKeyDown={(e) => e.key === 'Escape' && leave(onClose)}
-        onSubmit={(e) => {
-          e.preventDefault()
-          submit()
-        }}
-      >
-        <div className="flex items-start justify-between gap-2">
-          <h3 className="text-base font-semibold">{spec.title}</h3>
-          <button
-            type="button"
-            aria-label="Fechar"
-            className="text-muted-foreground hover:text-foreground disabled:opacity-50"
-            // Fechar no meio do salvamento deixaria ele fechar o modal seguinte.
-            disabled={saving}
-            onClick={onClose}
+    <Dialog.Root open onOpenChange={(open) => !open && leave(onClose)}>
+      <Dialog.Portal>
+        <Dialog.Backdrop className="fixed inset-0 z-50 bg-black/50" />
+        <Dialog.Popup
+          ref={popup}
+          // O primeiro campo, e não o X; sem campos, o Cancelar.
+          initialFocus={() =>
+            popup.current?.querySelector<HTMLElement>('input, select, [data-cancel]') ?? true
+          }
+          className="fixed inset-x-0 bottom-0 z-50 mx-auto w-full max-w-md rounded-t-xl bg-card text-card-foreground shadow-xl outline-none sm:top-1/2 sm:bottom-auto sm:-translate-y-1/2 sm:rounded-xl"
+        >
+          {/* Cabeçalho e botões fixos: em tela baixa, ou com o teclado aberto, quem rola é o meio. */}
+          <form
+            className="flex max-h-[90dvh] flex-col gap-4 py-5"
+            noValidate
+            onSubmit={(e) => {
+              e.preventDefault()
+              submit()
+            }}
           >
-            <X className="size-4" />
-          </button>
-        </div>
+            <div className="flex items-start justify-between gap-2 px-5">
+              <Dialog.Title className="min-w-0 break-words text-base font-semibold">{spec.title}</Dialog.Title>
+              <button
+                type="button"
+                aria-label="Fechar"
+                className="-m-3 flex size-11 shrink-0 items-center justify-center text-muted-foreground hover:text-foreground disabled:opacity-50"
+                // Fechar no meio do salvamento deixaria ele fechar o modal seguinte.
+                disabled={saving}
+                onClick={onClose}
+              >
+                <X className="size-4" />
+              </button>
+            </div>
 
-        {spec.message && <div className="text-sm text-muted-foreground">{spec.message}</div>}
+            <div className="flex min-h-0 flex-col gap-4 overflow-y-auto px-5 py-0.5">
+              {spec.message && (
+                <Dialog.Description render={<div />} className="text-sm text-muted-foreground">
+                  {spec.message}
+                </Dialog.Description>
+              )}
 
-        {spec.fields.length > 0 && (
-          <div className="grid grid-cols-2 gap-3">
-            {spec.fields
-              .filter((f) => !f.hidden?.(values))
-              .map((f, index) => (
-                <label key={f.key} className={cn('flex flex-col gap-1.5', !f.half && 'col-span-2')}>
-                  <span className="text-xs font-medium text-muted-foreground">{f.label}</span>
-                  {f.options ? (
-                    <select
-                      className={field}
-                      value={values[f.key]}
-                      onChange={(e) => set(f.key, e.target.value)}
-                    >
-                      {f.options.map((option) => (
-                        <option key={option.value} value={option.value}>
-                          {option.label}
-                        </option>
-                      ))}
-                    </select>
-                  ) : f.type === 'money' ? (
-                    <MoneyInput
-                      autoFocus={index === 0}
-                      className={field}
-                      value={values[f.key]}
-                      onChange={(value) => set(f.key, value)}
-                    />
-                  ) : (
-                    <input
-                      autoFocus={index === 0}
-                      type={f.type ?? 'text'}
-                      inputMode={f.inputMode}
-                      className={field}
-                      value={values[f.key]}
-                      onChange={(e) => set(f.key, e.target.value)}
-                    />
-                  )}
-                  {errors[f.key] && (
-                    <span role="alert" className="text-xs text-red-600 dark:text-red-400">
-                      {errors[f.key]}
-                    </span>
-                  )}
-                </label>
+              {spec.fields.length > 0 && (
+                <div className="grid grid-cols-2 gap-3">
+                  {spec.fields
+                    .filter((f) => !f.hidden?.(values))
+                    .map((f) => (
+                      <label key={f.key} className={cn('flex flex-col gap-1.5', !f.half && 'col-span-2')}>
+                        <span className="text-xs font-medium text-muted-foreground">{f.label}</span>
+                        {f.options ? (
+                          <select
+                            className={field}
+                            value={values[f.key]}
+                            onChange={(e) => set(f.key, e.target.value)}
+                          >
+                            {f.options.map((option) => (
+                              <option key={option.value} value={option.value}>
+                                {option.label}
+                              </option>
+                            ))}
+                          </select>
+                        ) : f.type === 'money' ? (
+                          <MoneyInput
+                            className={field}
+                            value={values[f.key]}
+                            onChange={(value) => set(f.key, value)}
+                          />
+                        ) : (
+                          <input
+                            type={f.type ?? 'text'}
+                            inputMode={f.inputMode}
+                            className={field}
+                            value={values[f.key]}
+                            onChange={(e) => set(f.key, e.target.value)}
+                          />
+                        )}
+                        {errors[f.key] && (
+                          <span role="alert" className="text-xs text-red-600 dark:text-red-400">
+                            {errors[f.key]}
+                          </span>
+                        )}
+                      </label>
+                    ))}
+                </div>
+              )}
+
+              {failure && (
+                <p role="alert" className="text-sm text-red-600 dark:text-red-400">
+                  {failure}
+                </p>
+              )}
+
+              {held && dirty && (
+                <p role="alert" className="text-xs text-amber-700 dark:text-amber-400">
+                  Há alterações não salvas. Salve ou use Cancelar para descartar.
+                </p>
+              )}
+            </div>
+
+            <div className="flex flex-wrap justify-end gap-2 px-5">
+              {spec.actions?.map((action, i) => (
+                <button
+                  key={action.label}
+                  type="button"
+                  className={cn('h-11 px-2 text-sm text-red-600 hover:underline sm:h-9 dark:text-red-400', i === 0 && 'mr-auto')}
+                  disabled={saving}
+                  onClick={() => leave(action.onClick)}
+                >
+                  {action.label}
+                </button>
               ))}
-          </div>
-        )}
-
-        {failure && (
-          <p role="alert" className="text-sm text-red-600 dark:text-red-400">
-            {failure}
-          </p>
-        )}
-
-        {held && dirty && (
-          <p role="alert" className="text-xs text-amber-700 dark:text-amber-400">
-            Há alterações não salvas. Salve ou use Cancelar para descartar.
-          </p>
-        )}
-
-        <div className="flex flex-wrap justify-end gap-2 pt-1">
-          {spec.actions?.map((action, i) => (
-            <button
-              key={action.label}
-              type="button"
-              className={cn('h-9 px-2 text-sm text-red-600 hover:underline', i === 0 && 'mr-auto')}
-              disabled={saving}
-              onClick={() => leave(action.onClick)}
-            >
-              {action.label}
-            </button>
-          ))}
-          <button
-            type="button"
-            className="h-9 rounded-md border border-input px-4 text-sm hover:bg-muted"
-            disabled={saving}
-            onClick={onClose}
-          >
-            Cancelar
-          </button>
-          <button
-            type="submit"
-            className={cn(
-              'flex h-9 items-center gap-1.5 rounded-md px-4 text-sm font-medium hover:opacity-90 disabled:opacity-50',
-              spec.destructive ? 'bg-red-600 text-white' : 'bg-primary text-primary-foreground',
-            )}
-            disabled={saving}
-          >
-            {!spec.destructive && <Check className="size-4" />}
-            {saving ? 'Salvando…' : (spec.submitLabel ?? 'Adicionar')}
-          </button>
-        </div>
-      </form>
-    </div>
+              <button
+                type="button"
+                data-cancel
+                className="h-11 rounded-md border border-input px-4 text-sm hover:bg-muted sm:h-9"
+                disabled={saving}
+                onClick={onClose}
+              >
+                Cancelar
+              </button>
+              <button
+                type="submit"
+                className={cn(
+                  'flex h-11 items-center gap-1.5 rounded-md px-4 text-sm font-medium hover:opacity-90 disabled:opacity-50 sm:h-9',
+                  spec.destructive ? 'bg-red-600 text-white' : 'bg-primary text-primary-foreground',
+                )}
+                disabled={saving}
+              >
+                {!spec.destructive && <Check className="size-4" />}
+                {saving ? 'Salvando…' : (spec.submitLabel ?? 'Adicionar')}
+              </button>
+            </div>
+          </form>
+        </Dialog.Popup>
+      </Dialog.Portal>
+    </Dialog.Root>
   )
 }

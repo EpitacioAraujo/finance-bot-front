@@ -24,7 +24,7 @@ export interface CardItem {
   tranche: string | null
   transactionId: string | null
   billId: string | null
-  /** Só na prevista: a já cobrada é uma compra. */
+  /** A recorrência por trás, prevista ou cobrada. Null em compra e em fatura paga. */
   bill: BillInfo | null
 }
 
