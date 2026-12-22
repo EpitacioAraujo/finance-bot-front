@@ -26,8 +26,8 @@ const KIND_ORDER: PaymentMethodKind[] = ['pix', 'credit', 'debit', 'cash', 'tran
 
 /** Ação de cada linha de conta: rótulo do botão, estado feito e o que desfazer apaga. */
 const ACTIONS = {
-  pay: { verb: 'Pagar', done: 'pago', undo: 'o pagamento', back: 'a conta volta a ficar pendente' },
-  receive: { verb: 'Receber', done: 'recebido', undo: 'o recebimento', back: 'a conta volta a ficar pendente' },
+  pay: { verb: 'Pagar', done: 'pago', undo: 'o pagamento', back: 'a linha volta a ficar pendente' },
+  receive: { verb: 'Receber', done: 'recebido', undo: 'o recebimento', back: 'a linha volta a ficar pendente' },
 } as const
 type LineAction = keyof typeof ACTIONS
 
@@ -185,8 +185,8 @@ export function MonthPage() {
 
   const newBill = () =>
     setForm({
-      title: 'Nova conta mensal',
-      message: 'Repete todo mês, fora do cartão (aluguel, energia, salário…).',
+      title: 'Novo a pagar / receber',
+      message: 'Repete todo mês, fora do cartão: aluguel, energia, salário, vale-refeição…',
       fields: [
         { key: 'description', label: 'Descrição', check: required('Informe a descrição') },
         {
@@ -198,7 +198,7 @@ export function MonthPage() {
             { value: TransactionType.Income, label: 'A receber' },
           ],
         },
-        { key: 'day', label: 'Dia do vencimento', half: true, initial: '15', inputMode: 'numeric', check: between(1, 31) },
+        { key: 'day', label: 'Dia do mês', half: true, initial: '15', inputMode: 'numeric', check: between(1, 31) },
         { key: 'amount', label: 'Valor previsto', half: true, type: 'money', check: positive },
         { key: 'paymentMethodId', label: 'Forma de pagamento', half: true, options: cashMethods },
       ],
@@ -373,7 +373,7 @@ export function MonthPage() {
     const deleteAll = () => {
       const { count, total } = line.bill!.payments
       setForm({
-        title: 'Excluir conta',
+        title: `Excluir ${line.description}`,
         message: (
           <>
             "{line.description}" some de todos os meses, passados e futuros.
@@ -445,7 +445,7 @@ export function MonthPage() {
       words &&
       setForm({
         title: `Desfazer ${words.undo}`,
-        message: `${words.undo[0].toUpperCase()}${words.undo.slice(1)} de "${line.description}" (${formatCurrency(line.amount)}) é apagado e ${ended ? 'a conta some deste mês, porque já foi encerrada' : words.back}.`,
+        message: `${words.undo[0].toUpperCase()}${words.undo.slice(1)} de "${line.description}" (${formatCurrency(line.amount)}) é apagado e ${ended ? 'a linha some deste mês, porque a recorrência já foi encerrada' : words.back}.`,
         fields: [],
         submitLabel: 'Desfazer',
         destructive: true,
@@ -864,12 +864,12 @@ export function MonthPage() {
   const additions = [
     ...(month.paymentMethods.length > 0 ? [{ label: 'Novo gasto', text: 'Gasto', onClick: () => newEntry() }] : []),
     {
-      label: 'Nova conta mensal',
-      text: 'Conta mensal',
+      label: 'Novo a pagar / receber',
+      text: 'A pagar / receber',
       onClick: () =>
         cashMethods.length > 0
           ? newBill()
-          : newMethod({ message: 'Para cadastrar uma conta mensal, crie antes uma forma fora do cartão (Pix, débito…).', kind: 'pix' }),
+          : newMethod({ message: 'Para cadastrar algo a pagar ou a receber, crie antes uma forma fora do cartão (Pix, débito…).', kind: 'pix' }),
     },
     {
       label: 'Nova recorrência no cartão',
@@ -937,7 +937,7 @@ export function MonthPage() {
                 </>
               )}
 
-              {heading('Contas', month.bills.length > 0 ? planned.breakdown.bills : null)}
+              {heading('A pagar / receber', month.bills.length > 0 ? planned.breakdown.bills : null)}
               {list(
                 month.bills.map((line) =>
                   row(
@@ -947,7 +947,7 @@ export function MonthPage() {
                     line.bill?.dueDay ? `dia ${line.bill.dueDay}` : `vence em ${shortDate(line.date)}`,
                   ),
                 ),
-                'Nenhuma conta neste mês.',
+                'Nada a pagar ou receber neste mês.',
               )}
 
               {heading('Avulsos', month.entries.length > 0 ? planned.breakdown.entries : null)}
@@ -994,7 +994,7 @@ export function MonthPage() {
                     `card-${c.paymentMethod.id}`,
                   ),
                 )}
-              {line3('Contas', [planned.breakdown.bills, actual.breakdown.bills], 'text-muted-foreground')}
+              {line3('A pagar / receber', [planned.breakdown.bills, actual.breakdown.bills], 'text-muted-foreground')}
               {line3('Avulsos', [planned.breakdown.entries, actual.breakdown.entries], 'text-muted-foreground')}
 
               <dt className="border-t border-border pt-2 font-semibold">Saldo</dt>
