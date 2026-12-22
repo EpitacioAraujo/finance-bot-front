@@ -22,6 +22,8 @@ export interface CardItem {
   kind: 'purchase' | 'recurring'
   /** '8/10' em parcela. */
   tranche: string | null
+  /** Só em parcela: o valor da compra inteira, que é o que se edita. */
+  purchaseAmount: number | null
   transactionId: string | null
   billId: string | null
   /** A recorrência por trás, prevista ou cobrada. Null em compra e em fatura paga. */
@@ -52,6 +54,8 @@ export interface MonthLine {
   paymentMethod: string
   /** '8/10' em parcela. */
   tranche: string | null
+  /** Só em parcela: o valor da compra inteira, que é o que se edita. */
+  purchaseAmount: number | null
   /** Só nas contas pagas. */
   paidDate: string | null
   /** Null no avulso. */

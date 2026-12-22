@@ -1,5 +1,7 @@
 import { ChevronLeft, ChevronRight } from 'lucide-react'
 import { Button } from '@/components/ui/button'
+import { competenciaAtual } from '@/lib/format'
+import { cn } from '@/lib/utils'
 
 interface MonthSelectorProps {
   month: string
@@ -36,9 +38,19 @@ export function MonthSelector({ month, onChange }: MonthSelectorProps) {
       <Button variant="ghost" size="icon-sm" className="max-lg:size-11" onClick={goToPrev} aria-label="Mês anterior">
         <ChevronLeft className="size-4" />
       </Button>
-      <span className="text-base font-medium whitespace-nowrap md:text-lg">
+      <button
+        type="button"
+        // Sublinhado só fora do mês atual: é quando o clique leva a algum lugar.
+        className={cn(
+          'text-base font-medium whitespace-nowrap max-lg:min-h-11 md:text-lg',
+          month !== competenciaAtual() && 'underline decoration-dotted underline-offset-4 hover:decoration-solid',
+        )}
+        disabled={month === competenciaAtual()}
+        title={month === competenciaAtual() ? undefined : 'Voltar ao mês atual'}
+        onClick={() => onChange(competenciaAtual())}
+      >
         {label}
-      </span>
+      </button>
       <Button variant="ghost" size="icon-sm" className="max-lg:size-11" onClick={goToNext} aria-label="Próximo mês">
         <ChevronRight className="size-4" />
       </Button>

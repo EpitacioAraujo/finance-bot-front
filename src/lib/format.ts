@@ -1,8 +1,9 @@
+/** O `+ 0` tira o sinal do zero negativo: sem ele sai '-R$ 0,00'. */
 export function formatCurrency(value: number): string {
   return new Intl.NumberFormat('pt-BR', {
     style: 'currency',
     currency: 'BRL',
-  }).format(value)
+  }).format(value + 0)
 }
 
 /** 'YYYY-MM-DD' → '15/08'. */

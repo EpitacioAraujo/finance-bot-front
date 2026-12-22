@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react'
-import { Link } from 'react-router-dom'
+import { Link, Navigate } from 'react-router-dom'
 import { ArrowLeft, Plus } from 'lucide-react'
 import { toast } from 'sonner'
 import { Button, buttonVariants } from '@/components/ui/button'
@@ -29,11 +29,15 @@ export function AdminUsersPage() {
   const [form, setForm] = useState<FormSpec | null>(null)
 
   const load = useCallback(() => {
+    setError(null)
     listAdminUsers()
       .then(setUsers)
       .catch((err: Error) => setError(err.message))
   }, [])
   useEffect(load, [load])
+  useEffect(() => {
+    document.title = 'Usuários · Finance Bot'
+  }, [])
 
   /** Tira ou dá acesso a outra pessoa: confirma antes, e o modal mostra o erro. */
   const confirm = (spec: Pick<FormSpec, 'title' | 'message' | 'submitLabel' | 'destructive'>, action: () => Promise<unknown>, done: string) =>
@@ -108,6 +112,34 @@ export function AdminUsersPage() {
       },
     })
 
+  const roleControl = (user: AdminUser) =>
+    me?.role === 'super_admin' && canEdit(user) ? (
+      <select
+        aria-label={`Papel de ${user.name}`}
+        className="h-11 rounded-md border border-input bg-background px-2 text-base md:h-8 md:text-sm"
+        value={user.role}
+        onChange={(e) => changeRole(user, e.target.value as 'user' | 'admin')}
+      >
+        <option value="user">{ROLE_LABEL.user}</option>
+        <option value="admin">{ROLE_LABEL.admin}</option>
+      </select>
+    ) : (
+      ROLE_LABEL[user.role]
+    )
+
+  const activeControl = (user: AdminUser) => (
+    <input
+      type="checkbox"
+      className="size-5 accent-primary"
+      checked={user.active}
+      disabled={!canEdit(user)}
+      aria-label={`${user.active ? 'Desativar' : 'Ativar'} ${user.name}`}
+      onChange={() => toggleActive(user)}
+    />
+  )
+
+  if (me?.role === 'user') return <Navigate to="/" replace />
+
   return (
     <div className="flex flex-col gap-4">
       <header className="flex items-center justify-between gap-2">
@@ -122,59 +154,65 @@ export function AdminUsersPage() {
         </Button>
       </header>
 
-      {error && <p className="text-sm text-destructive">{error}</p>}
+      {error && (
+        <div role="alert" className="flex flex-wrap items-center gap-3 text-sm text-destructive">
+          {error}
+          <Button variant="outline" size="sm" className="max-lg:h-11" onClick={load}>
+            Tentar de novo
+          </Button>
+        </div>
+      )}
       {!users && !error && <p className="text-sm text-muted-foreground">Carregando…</p>}
 
       {users && (
-        <div className="overflow-x-auto rounded-lg border border-border">
-          <table className="w-full text-sm">
-            <thead className="bg-muted/50 text-left text-xs text-muted-foreground">
-              <tr>
-                <th className="px-3 py-2 font-medium">Nome</th>
-                <th className="px-3 py-2 font-medium">Telefone</th>
-                <th className="px-3 py-2 font-medium">E-mail</th>
-                <th className="px-3 py-2 font-medium">Papel</th>
-                <th className="px-3 py-2 font-medium">Último login</th>
-                <th className="px-3 py-2 font-medium">Ativo</th>
-              </tr>
-            </thead>
-            <tbody>
-              {users.map((user) => (
-                <tr key={user.id} className="border-t border-border">
-                  <td className="px-3 py-2">{user.name}</td>
-                  <td className="px-3 py-2 tabular-nums">{user.phone}</td>
-                  <td className="px-3 py-2">{user.email ?? '—'}</td>
-                  <td className="px-3 py-2">
-                    {me?.role === 'super_admin' && canEdit(user) ? (
-                      <select
-                        aria-label={`Papel de ${user.name}`}
-                        className="h-11 rounded-md border border-input bg-background px-2 text-base sm:h-8 sm:text-sm"
-                        value={user.role}
-                        onChange={(e) => changeRole(user, e.target.value as 'user' | 'admin')}
-                      >
-                        <option value="user">{ROLE_LABEL.user}</option>
-                        <option value="admin">{ROLE_LABEL.admin}</option>
-                      </select>
-                    ) : (
-                      ROLE_LABEL[user.role]
-                    )}
-                  </td>
-                  <td className="px-3 py-2 tabular-nums">{dateTime(user.lastSignInAt)}</td>
-                  <td className="px-3 py-2">
-                    <input
-                      type="checkbox"
-                      className="size-5 accent-primary"
-                      checked={user.active}
-                      disabled={!canEdit(user)}
-                      aria-label={`${user.active ? 'Desativar' : 'Ativar'} ${user.name}`}
-                      onChange={() => toggleActive(user)}
-                    />
-                  </td>
+        <>
+          {/* Celular: um cartão por pessoa; na tabela, papel e ativo ficavam fora da tela. */}
+          <ul className="flex flex-col gap-3 md:hidden">
+            {users.map((user) => (
+              <li key={user.id} className="flex flex-col gap-3 rounded-lg border border-border p-4 text-sm">
+                <div className="flex flex-col gap-0.5">
+                  <span className="font-medium">{user.name}</span>
+                  <span className="break-all text-muted-foreground">{user.email ?? 'sem e-mail'}</span>
+                  <span className="text-muted-foreground tabular-nums">{user.phone}</span>
+                  <span className="text-xs text-muted-foreground tabular-nums">Último login: {dateTime(user.lastSignInAt)}</span>
+                </div>
+                <div className="flex items-center justify-between gap-3">
+                  {roleControl(user)}
+                  <label className="flex min-h-11 items-center gap-2">
+                    Ativo {activeControl(user)}
+                  </label>
+                </div>
+              </li>
+            ))}
+          </ul>
+
+          <div className="overflow-x-auto rounded-lg border border-border max-md:hidden">
+            <table className="w-full text-sm">
+              <thead className="bg-muted/50 text-left text-xs text-muted-foreground">
+                <tr>
+                  <th className="px-3 py-2 font-medium">Nome</th>
+                  <th className="px-3 py-2 font-medium">Telefone</th>
+                  <th className="px-3 py-2 font-medium">E-mail</th>
+                  <th className="px-3 py-2 font-medium">Papel</th>
+                  <th className="px-3 py-2 font-medium">Último login</th>
+                  <th className="px-3 py-2 font-medium">Ativo</th>
                 </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
+              </thead>
+              <tbody>
+                {users.map((user) => (
+                  <tr key={user.id} className="border-t border-border">
+                    <td className="px-3 py-2">{user.name}</td>
+                    <td className="px-3 py-2 tabular-nums">{user.phone}</td>
+                    <td className="px-3 py-2">{user.email ?? '—'}</td>
+                    <td className="px-3 py-2">{roleControl(user)}</td>
+                    <td className="px-3 py-2 tabular-nums">{dateTime(user.lastSignInAt)}</td>
+                    <td className="px-3 py-2">{activeControl(user)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </>
       )}
 
       {form && <FormModal key={form.title} spec={form} onClose={() => setForm(null)} />}

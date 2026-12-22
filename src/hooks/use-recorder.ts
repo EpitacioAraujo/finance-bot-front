@@ -8,7 +8,7 @@ export type VoiceState = 'idle' | 'recording' | 'sending' | 'denied' | 'error'
 /** Abaixo disso foi toque acidental — não vale uma transcrição. */
 const MIN_MS = 300
 /** Teto da gravação: segura o limite de corpo do nginx e o timeout da rota. */
-const MAX_MS = 60_000
+export const MAX_MS = 60_000
 
 /** O Safari não grava webm, grava mp4. O AssemblyAI aceita os dois. */
 const pickMime = (): string =>
@@ -79,8 +79,14 @@ export function useRecorder() {
     asking.current = true
     try {
       media = await navigator.mediaDevices.getUserMedia({ audio: true })
-    } catch {
-      setState('denied')
+    } catch (err) {
+      const name = err instanceof DOMException ? err.name : ''
+      if (name === 'NotAllowedError') {
+        setState('denied')
+      } else {
+        setError(name === 'NotFoundError' ? 'Nenhum microfone encontrado' : 'Não deu para abrir o microfone')
+        setState('error')
+      }
       return
     } finally {
       asking.current = false
@@ -113,6 +119,7 @@ export function useRecorder() {
       release()
 
       if (duration < MIN_MS || blob.size === 0) {
+        setError('Não deu para ouvir: a gravação foi curta demais')
         setState('idle')
         return
       }

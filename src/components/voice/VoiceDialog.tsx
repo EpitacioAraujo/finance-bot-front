@@ -1,7 +1,7 @@
-import { useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Dialog } from '@base-ui/react/dialog'
 import { Mic, Send, X } from 'lucide-react'
-import { useRecorder } from '@/hooks/use-recorder'
+import { MAX_MS, useRecorder } from '@/hooks/use-recorder'
 import { VoiceWaves } from './VoiceWaves'
 
 const HINT: Record<string, string> = {
@@ -9,11 +9,26 @@ const HINT: Record<string, string> = {
   recording: 'Solte para enviar',
   sending: 'Pensando...',
   denied: 'Libere o microfone nas permissões do navegador',
-  error: 'Deu errado. Tente de novo',
+  error: 'Toque para tentar de novo',
 }
 
 /** Soltou antes disso foi toque, não segurar: continua gravando até o próximo. */
 const TAP_MS = 400
+
+/** Quanto já gravou e o limite: no limite, o áudio é enviado sozinho. */
+function Elapsed() {
+  const [seconds, setSeconds] = useState(0)
+  useEffect(() => {
+    const timer = setInterval(() => setSeconds((s) => s + 1), 1000)
+    return () => clearInterval(timer)
+  }, [])
+  const clock = (s: number) => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`
+  return (
+    <span className="tabular-nums">
+      {clock(seconds)} / {clock(MAX_MS / 1000)}
+    </span>
+  )
+}
 
 export function VoiceDialog({ onClose }: { onClose: () => void }) {
   const { state, analyser, reply, error, start, stop } = useRecorder()
@@ -57,7 +72,7 @@ export function VoiceDialog({ onClose }: { onClose: () => void }) {
 
             <div
               aria-live="polite"
-              className="flex min-h-16 max-w-sm flex-col items-center gap-1 px-6 text-center"
+              className="flex max-h-[30dvh] min-h-16 max-w-sm flex-col items-center gap-1 overflow-y-auto px-6 text-center"
             >
               {reply && (
                 <>
@@ -108,6 +123,8 @@ export function VoiceDialog({ onClose }: { onClose: () => void }) {
             <p aria-live="polite" className="text-sm text-white/80">
               {recording && tapped ? 'Toque para enviar' : HINT[state]}
             </p>
+            {/* Fora do aria-live: o leitor de tela falaria a cada segundo. */}
+            <p className="-mt-6 h-5 text-sm text-white/60">{recording && <Elapsed />}</p>
           </div>
         </Dialog.Popup>
       </Dialog.Portal>

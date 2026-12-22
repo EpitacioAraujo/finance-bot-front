@@ -169,6 +169,7 @@ export function FormModal({ spec, onClose }: { spec: FormSpec; onClose: () => vo
       spec.fields.map((f) => [f.key, f.initial ?? f.options?.[0]?.value ?? '']),
     ),
   )
+  const submitLabel = spec.submitLabel ?? 'Adicionar'
   const [values, setValues] = useState(initial)
   const [saving, setSaving] = useState(false)
   const [errors, setErrors] = useState<Record<string, string>>({})
@@ -328,26 +329,30 @@ export function FormModal({ spec, onClose }: { spec: FormSpec; onClose: () => vo
                   {action.label}
                 </button>
               ))}
-              <button
-                type="button"
-                data-cancel
-                className="h-11 rounded-md border border-input px-4 text-sm hover:bg-muted sm:h-9"
-                disabled={saving}
-                onClick={onClose}
-              >
-                Cancelar
-              </button>
-              <button
-                type="submit"
-                className={cn(
-                  'flex h-11 items-center gap-1.5 rounded-md px-4 text-sm font-medium hover:opacity-90 disabled:opacity-50 sm:h-9',
-                  spec.destructive ? 'bg-red-600 text-white' : 'bg-primary text-primary-foreground',
-                )}
-                disabled={saving}
-              >
-                {!spec.destructive && <Check className="size-4" />}
-                {saving ? 'Salvando…' : (spec.submitLabel ?? 'Adicionar')}
-              </button>
+              {/* Juntos: sem espaço, descem os dois, e não um só. */}
+              <div className="ml-auto flex gap-2">
+                <button
+                  type="button"
+                  data-cancel
+                  className="h-11 rounded-md border border-input px-4 text-sm hover:bg-muted sm:h-9"
+                  disabled={saving}
+                  onClick={onClose}
+                >
+                  Cancelar
+                </button>
+                <button
+                  type="submit"
+                  className={cn(
+                    'flex h-11 items-center gap-1.5 rounded-md px-4 text-sm font-medium hover:opacity-90 disabled:opacity-50 sm:h-9',
+                    spec.destructive ? 'bg-red-600 text-white' : 'bg-primary text-primary-foreground',
+                  )}
+                  disabled={saving}
+                >
+                  {!spec.destructive && <Check className="size-4" />}
+                  {/* Excluir → Excluindo…: todo rótulo daqui é um verbo no infinitivo. */}
+                  {saving ? `${submitLabel.slice(0, -1)}ndo…` : submitLabel}
+                </button>
+              </div>
             </div>
           </form>
         </Dialog.Popup>

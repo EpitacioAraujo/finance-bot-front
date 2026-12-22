@@ -12,6 +12,14 @@ import { NO_ACCESS, SESSION_EXPIRED } from '@/lib/events'
 export function RequireAuth({ children }: { children: ReactNode }) {
   const { isLoaded, isSignedIn, signOut } = useAuth()
   const [noAccess, setNoAccess] = useState(false)
+  // O Clerk vem da internet: se não chegar, `isLoaded` nunca muda.
+  const [slow, setSlow] = useState(false)
+
+  useEffect(() => {
+    if (isLoaded) return
+    const timer = setTimeout(() => setSlow(true), 10_000)
+    return () => clearTimeout(timer)
+  }, [isLoaded])
 
   useEffect(() => {
     const block = () => setNoAccess(true)
@@ -26,8 +34,17 @@ export function RequireAuth({ children }: { children: ReactNode }) {
 
   if (!isLoaded) {
     return (
-      <div className="flex min-h-dvh items-center justify-center">
-        <p className="text-sm text-muted-foreground">Carregando…</p>
+      <div role="status" className="flex min-h-dvh flex-col items-center justify-center gap-3 px-4 text-center text-sm text-muted-foreground">
+        {slow ? (
+          <>
+            O login não carregou. Confira a internet e tente de novo.
+            <Button variant="outline" onClick={() => window.location.reload()}>
+              Recarregar
+            </Button>
+          </>
+        ) : (
+          'Carregando…'
+        )}
       </div>
     )
   }
