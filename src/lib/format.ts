@@ -22,3 +22,15 @@ export function monthRange(month: string): { from: string; to: string } {
   const lastDay = new Date(Date.UTC(year, monthNum, 0)).getUTCDate()
   return { from: `${month}-01`, to: `${month}-${String(lastDay).padStart(2, '0')}` }
 }
+
+/** Soma meses a um 'YYYY-MM'. */
+export function shiftMonth(month: string, delta: number): string {
+  const [year, monthNum] = month.split('-').map(Number)
+  return new Date(Date.UTC(year, monthNum - 1 + delta, 1)).toISOString().slice(0, 7)
+}
+
+/** 'YYYY-MM' → 'jan/2027'. */
+export function monthLabel(month: string): string {
+  const name = new Date(`${month}-01T00:00:00Z`).toLocaleDateString('pt-BR', { month: 'short', timeZone: 'UTC' })
+  return `${name.replace('.', '')}/${month.slice(0, 4)}`
+}

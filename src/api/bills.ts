@@ -14,11 +14,13 @@ export function createBill(data: {
 
 export function updateBill(
   id: string,
-  data: { description?: string; predictedAmount?: number },
+  /** `lastMonth` ('2027-01') encerra a conta nesse mês; null tira o fim. */
+  data: { description?: string; predictedAmount?: number; lastMonth?: string | null },
 ): Promise<void> {
   return patch(`/bills/${id}`, data)
 }
 
+/** Apaga de todos os meses, com os pagamentos junto. */
 export function deleteBill(id: string): Promise<void> {
   return del(`/bills/${id}`)
 }

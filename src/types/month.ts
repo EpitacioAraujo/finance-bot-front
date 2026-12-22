@@ -1,6 +1,15 @@
 import type { PaymentMethodKind } from './payment-method'
 import type { TransactionType } from './transaction'
 
+/** O que a tela precisa para encerrar ou excluir a conta por trás da linha. */
+export interface BillInfo {
+  /** Conta única não se encerra, só se exclui. */
+  recurring: boolean
+  /** '2027-01'. Null = sem fim. */
+  lastMonth: string | null
+  payments: { count: number; total: number }
+}
+
 /** Linha dentro do cartão. Sem status: quem quita é a fatura. */
 export interface CardItem {
   key: string
@@ -13,6 +22,8 @@ export interface CardItem {
   tranche: string | null
   transactionId: string | null
   billId: string | null
+  /** Só na prevista: a já cobrada é uma compra. */
+  bill: BillInfo | null
 }
 
 export interface CardGroup {
@@ -41,6 +52,8 @@ export interface MonthLine {
   tranche: string | null
   /** Só nas contas pagas. */
   paidDate: string | null
+  /** Null no avulso. */
+  bill: BillInfo | null
 }
 
 export interface MonthTotals {

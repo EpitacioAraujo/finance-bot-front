@@ -14,7 +14,7 @@ import { useClerk } from '@clerk/react'
 import type { CardGroup, CardItem, MonthLine, MonthOutput } from '@/types/month'
 import { PAYMENT_METHOD_KIND_LABELS, type PaymentMethodKind } from '@/types/payment-method'
 import { TransactionType } from '@/types/transaction'
-import { competenciaAtual, formatCurrency, monthRange, shortDate } from '@/lib/format'
+import { competenciaAtual, formatCurrency, monthLabel, monthRange, shiftMonth, shortDate } from '@/lib/format'
 import { cn } from '@/lib/utils'
 import { FINANCE_CHANGED } from '@/lib/events'
 import { Cell, FormModal, type FormSpec } from './SheetCells'
@@ -75,6 +75,7 @@ const cardLine = (item: CardItem, card: CardGroup): MonthLine => ({
   paymentMethod: card.paymentMethod.description,
   tranche: item.tranche,
   paidDate: null,
+  bill: item.bill,
 })
 
 /**
@@ -308,7 +309,13 @@ export function MonthPage() {
   const row = (line: MonthLine, kind: LineAction | null, meta?: string) => {
     const bill = line.billId !== null && (kind !== null || line.transactionId === null)
     const pending = line.status === 'pending'
-    const sub = meta ?? (line.tranche ? `parcela ${line.tranche}` : kind === null && !line.transactionId ? 'previsto' : null)
+    const sub =
+      [
+        meta ?? (line.tranche ? `parcela ${line.tranche}` : kind === null && !line.transactionId ? 'previsto' : null),
+        line.bill?.lastMonth && `até ${monthLabel(line.bill.lastMonth)}`,
+      ]
+        .filter(Boolean)
+        .join(' · ') || null
 
     const saveDescription = (description: string) =>
       run(
@@ -327,19 +334,67 @@ export function MonthPage() {
               : updateTransaction(line.transactionId!, { amount: Number(amount) }),
           )
 
+    const deleteAll = () => {
+      const { count, total } = line.bill!.payments
+      setForm({
+        title: 'Excluir conta',
+        message: (
+          <>
+            "{line.description}" some de todos os meses, passados e futuros.
+            {count > 0 && (
+              <span className="mt-2 block font-medium text-foreground">
+                {count === 1 ? '1 pagamento' : `${count} pagamentos`} ({formatCurrency(total)}){' '}
+                {count === 1 ? 'também será apagado' : 'também serão apagados'}.
+              </span>
+            )}
+          </>
+        ),
+        fields: [],
+        submitLabel: 'Excluir',
+        destructive: true,
+        onSubmit: () => run(deleteBill(line.billId!)),
+      })
+    }
+
+    /** Encerrar não apaga o passado: por isso é o padrão, e excluir fica ao lado. */
+    const endBill = () => {
+      const current = line.bill!.lastMonth
+      const earliest = shiftMonth(competenciaAtual(), -1)
+      const initial = current ?? (competencia > earliest ? competencia : earliest)
+      const months = Array.from({ length: 25 }, (_, i) => shiftMonth(earliest, i))
+      if (!months.includes(initial)) months.push(initial)
+      setForm({
+        title: `Encerrar ${line.description}`,
+        message: 'Depois do último mês ela não aparece mais. O que já passou e o que já foi pago continuam.',
+        fields: [
+          {
+            key: 'lastMonth',
+            label: 'Último mês',
+            initial,
+            options: [
+              ...months.sort().map((month) => ({ value: month, label: monthLabel(month) })),
+              ...(current ? [{ value: '', label: 'Sem data de fim' }] : []),
+            ],
+          },
+        ],
+        submitLabel: 'Encerrar',
+        actions: [{ label: 'Excluir de todos os meses', onClick: deleteAll }],
+        onSubmit: (v) => run(updateBill(line.billId!, { lastMonth: v.lastMonth || null })),
+      })
+    }
+
     const remove = () => {
-      const message = bill
-        ? `Remover "${line.description}" de todos os meses?`
-        : line.tranche
-          ? `Remover "${line.description}" e todas as parcelas?`
-          : `Remover "${line.description}"?`
+      if (bill) return line.bill!.recurring ? endBill() : deleteAll()
+      const message = line.tranche
+        ? `Remover "${line.description}" e todas as parcelas?`
+        : `Remover "${line.description}"?`
       setForm({
         title: 'Remover',
         message,
         fields: [],
         submitLabel: 'Remover',
         destructive: true,
-        onSubmit: () => run(bill ? deleteBill(line.billId!) : deleteTransaction(line.transactionId!)),
+        onSubmit: () => run(deleteTransaction(line.transactionId!)),
       })
     }
 
@@ -369,7 +424,7 @@ export function MonthPage() {
         submitLabel: 'Salvar',
         actions: [
           ...(words && !pending ? [{ label: `Desfazer ${words.undo}`, onClick: undo }] : []),
-          { label: 'Remover', onClick: remove },
+          { label: bill && line.bill!.recurring ? 'Encerrar ou excluir' : 'Remover', onClick: remove },
         ],
         onSubmit: async (v) => {
           if (v.description.trim() && v.description !== line.description) await saveDescription(v.description.trim())
@@ -434,7 +489,7 @@ export function MonthPage() {
         {!mobile && (
           <button
             aria-label={`Remover ${line.description}`}
-            title="Remover"
+            title={bill && line.bill!.recurring ? 'Encerrar ou excluir' : 'Remover'}
             className="w-4 text-muted-foreground/40 hover:text-red-500"
             onClick={remove}
           >
