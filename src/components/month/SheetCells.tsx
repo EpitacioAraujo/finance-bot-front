@@ -228,14 +228,14 @@ export function FormModal({ spec, onClose }: { spec: FormSpec; onClose: () => vo
   return (
     <Dialog.Root open onOpenChange={(open) => !open && leave(onClose)}>
       <Dialog.Portal>
-        <Dialog.Backdrop className="fixed inset-0 z-50 bg-black/50" />
+        <Dialog.Backdrop className="fixed inset-0 z-50 bg-black/50 dark:bg-black/65" />
         <Dialog.Popup
           ref={popup}
           // O primeiro campo, e não o X; sem campos, o Cancelar.
           initialFocus={() =>
             popup.current?.querySelector<HTMLElement>('input, select, [data-cancel]') ?? true
           }
-          className="fixed inset-x-0 bottom-0 z-50 mx-auto w-full max-w-md rounded-t-xl bg-card text-card-foreground shadow-xl outline-none sm:top-1/2 sm:bottom-auto sm:-translate-y-1/2 sm:rounded-xl"
+          className="fixed inset-x-0 bottom-0 z-50 mx-auto w-full max-w-md rounded-t-xl bg-popover text-popover-foreground shadow-xl dark:border dark:border-border outline-none sm:top-1/2 sm:bottom-auto sm:-translate-y-1/2 sm:rounded-xl"
         >
           {/* Cabeçalho e botões fixos: em tela baixa, ou com o teclado aberto, quem rola é o meio. */}
           <form

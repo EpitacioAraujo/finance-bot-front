@@ -3,6 +3,18 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <!-- Antes do CSS e do React: senão a página pisca em branco no tema escuro. -->
+    <style>
+      html.dark {
+        background: oklch(0.16 0.025 265);
+        color-scheme: dark;
+      }
+    </style>
+    <script>
+      const saved = localStorage.getItem('theme')
+      const dark = saved ? saved === 'dark' : matchMedia('(prefers-color-scheme: dark)').matches
+      document.documentElement.classList.toggle('dark', dark)
+    </script>
     <title>Finance Bot</title>
   </head>
   <body class="antialiased">

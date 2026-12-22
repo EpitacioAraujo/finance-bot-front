@@ -170,7 +170,7 @@ export function AdminUsersPage() {
           {/* Celular: um cartão por pessoa; na tabela, papel e ativo ficavam fora da tela. */}
           <ul className="flex flex-col gap-3 md:hidden">
             {users.map((user) => (
-              <li key={user.id} className="flex flex-col gap-3 rounded-lg border border-border p-4 text-sm">
+              <li key={user.id} className="flex flex-col gap-3 rounded-lg border border-border bg-card p-4 text-sm">
                 <div className="flex flex-col gap-0.5">
                   <span className="font-medium">{user.name}</span>
                   <span className="break-all text-muted-foreground">{user.email ?? 'sem e-mail'}</span>
@@ -187,7 +187,7 @@ export function AdminUsersPage() {
             ))}
           </ul>
 
-          <div className="overflow-x-auto rounded-lg border border-border max-md:hidden">
+          <div className="overflow-x-auto rounded-lg border border-border bg-card max-md:hidden">
             <table className="w-full text-sm">
               <thead className="bg-muted/50 text-left text-xs text-muted-foreground">
                 <tr>
