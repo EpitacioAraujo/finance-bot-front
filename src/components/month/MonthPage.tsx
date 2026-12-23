@@ -6,7 +6,7 @@ import { Button, buttonVariants } from '@/components/ui/button'
 import { ActionMenu } from '@/components/ui/menu'
 import { MonthSelector } from '@/components/MonthSelector'
 import { getMonth } from '@/api/month'
-import { createBill, deleteBill, payBill, updateBill } from '@/api/bills'
+import { createBill, deleteBill, payBill, payConsolidated, updateBill } from '@/api/bills'
 import { createTransaction, deleteTransaction, updateTransaction } from '@/api/transactions'
 import { createPaymentMethod, updatePaymentMethod } from '@/api/payment-methods'
 import { useMobile } from '@/hooks/use-mobile'
@@ -64,13 +64,15 @@ const cardLine = (item: CardItem, card: CardGroup): MonthLine => ({
   purchaseAmount: item.purchaseAmount,
   paidDate: null,
   bill: item.bill,
+  invoice: null,
 })
 
 /**
  * A tela do mês: uma lista (2/3) e o balanço (1/3). A lista vem em três partes
- * — cartões, contas, avulsos. Cada cartão é a fatura do ciclo que abre no mês,
- * e abre para mostrar compras, parcelas e recorrências. Clicar na linha edita;
- * criar, editar e pagar abrem um modal.
+ * que se minimizam — cartões, contas, outros. Cada cartão é a fatura do ciclo que
+ * abre no mês, e abre para mostrar compras, parcelas e recorrências; ele não entra
+ * no balanço. A fatura que vence no mês entra, como linha entre as contas. Clicar
+ * na linha edita; criar, editar e pagar abrem um modal.
  *
  * Conta e lançamento são coisas diferentes por trás: na conta o valor é o
  * previsto de todo mês; o do mês nasce no pagamento.
@@ -101,8 +103,8 @@ export function MonthPage() {
   const [tab, setTab] = useState<Tab>('list')
   // Balanço no celular: uma coluna por vez. 0 = previsto, 1 = efetivo.
   const [balanceView, setBalanceView] = useState<0 | 1>(0)
-  // Cartões começam fechados: a lista mostra o total, e abre quem quer o detalhe.
-  const [expanded, setExpanded] = useState<Set<string>>(new Set())
+  // Seções abertas e cartões fechados (pelo id): a lista já mostra o total deles.
+  const [expanded, setExpanded] = useState<Set<string>>(new Set(['cards', 'bills', 'entries']))
 
   const load = useCallback(() => {
     // Só vale a resposta do último pedido: a atrasada traria outro mês.
@@ -175,7 +177,7 @@ export function MonthPage() {
     month?.paymentMethods.find((method) => method.description === description)?.id
   const kindOf = (id: string) => month?.paymentMethods.find((method) => method.id === id)?.kind
 
-  const toggleCard = (id: string) =>
+  const toggleOpen = (id: string) =>
     setExpanded((current) => {
       const next = new Set(current)
       if (next.has(id)) next.delete(id)
@@ -302,7 +304,7 @@ export function MonthPage() {
   /** Quem precisa de uma forma para seguir abre aqui; `next` recebe a criada. */
   const newMethod = (next: (method: MonthOutput['paymentMethods'][number]) => FormSpec): FormSpec => ({
     title: 'Nova forma de pagamento',
-    message: 'Cartão de crédito vira um grupo na lista; as outras formas aparecem nos avulsos.',
+    message: 'Cartão de crédito vira um grupo na lista; as outras formas aparecem em Outros.',
     fields: [
       { key: 'description', label: 'Nome (ex.: Nubank PF)', check: required('Informe o nome') },
       {
@@ -364,6 +366,69 @@ export function MonthPage() {
           }),
         ),
     })
+  }
+
+  /** A soma vem das compras: não há valor a informar. */
+  const payInvoice = (line: MonthLine) =>
+    setForm({
+      title: `Pagar ${line.description}`,
+      message: `Marca a fatura inteira como paga: ${formatCurrency(line.amount)}. Não dá para desfazer.`,
+      fields: [],
+      submitLabel: 'Pagar',
+      onSubmit: () => run(payConsolidated({ paymentMethodId: line.invoice!.paymentMethodId, date: line.invoice!.startDate })),
+    })
+
+  /** A fatura que vence no mês. Clicar leva ao mês em que as compras dela estão. */
+  const invoiceRow = (line: MonthLine) => {
+    const { startDate, endDate } = line.invoice!
+    const pending = line.status === 'pending'
+    return (
+      <div
+        key={line.key}
+        className="flex min-h-11 cursor-pointer items-center gap-2 py-1.5 hover:bg-muted/50 active:bg-muted/50"
+        onClick={() => setSearchParams({ competencia: startDate.slice(0, 7) })}
+      >
+        <div className="min-w-0 flex-1">
+          <button type="button" title="Ver as compras" className="block max-w-full break-words px-1.5 py-0.5 text-left">
+            {line.description}
+          </button>
+          <div className="break-words px-1.5 text-xs text-muted-foreground">
+            {shortDate(startDate)} a {shortDate(endDate)} ·{' '}
+            {pending && line.date < today ? (
+              <span className="font-medium text-red-700 dark:text-red-400">venceu em {shortDate(line.date)}</span>
+            ) : (
+              `vence em ${shortDate(line.date)}`
+            )}
+          </div>
+        </div>
+        <div className="flex shrink-0 items-center gap-2 max-lg:flex-col max-lg:items-end max-lg:gap-0.5">
+          <span className="whitespace-nowrap px-1.5 py-0.5 text-right tabular-nums lg:w-28">{formatCurrency(line.amount)}</span>
+          {!pending ? (
+            <span className="flex items-center justify-end gap-1 whitespace-nowrap text-xs text-green-700 lg:w-28 dark:text-green-400">
+              <Check className="size-3.5" />
+              {shortDate(line.paidDate!)}
+            </span>
+          ) : endDate < today ? (
+            <Button
+              variant="outline"
+              size="xs"
+              className="max-lg:h-10 max-lg:w-24 lg:w-28"
+              onClick={(e) => {
+                e.stopPropagation()
+                payInvoice(line)
+              }}
+            >
+              Pagar
+            </Button>
+          ) : (
+            // Pagar fecha a fatura, e ela ainda recebe compras.
+            <span className="px-1.5 text-right text-xs text-muted-foreground lg:w-28">aberta até {shortDate(endDate)}</span>
+          )}
+        </div>
+        {/* Vaga do × das outras linhas. */}
+        <span className="w-6 max-lg:hidden" />
+      </div>
+    )
   }
 
   /**
@@ -675,14 +740,26 @@ export function MonthPage() {
     </section>
   )
 
-  /** `total` é saldo, como no balanço: despesa sai negativa. */
-  const heading = (title: string, total: number | null) => (
-    <div className="flex items-center gap-2 border-b border-border pb-1.5 pt-3">
-      <div className="min-w-0 flex-1 text-xs font-semibold uppercase tracking-wide text-muted-foreground">{title}</div>
-      {/* A margem é a coluna da ação mais a do x: alinha com os valores das linhas. */}
-      {total !== null && <span className="px-1.5 font-medium tabular-nums lg:mr-38">{formatCurrency(total)}</span>}
-    </div>
-  )
+  /** Seção que se minimiza; o total fica. `total` é saldo: despesa sai negativa. */
+  const section = (key: string, title: string, total: number | null, children: React.ReactNode) => {
+    const open = expanded.has(key)
+    return (
+      <div className="flex flex-col gap-2">
+        <button
+          type="button"
+          aria-expanded={open}
+          className="flex min-h-11 items-center gap-1.5 border-b border-border text-left hover:bg-muted/50 lg:min-h-9"
+          onClick={() => toggleOpen(key)}
+        >
+          <ChevronRight className={cn('size-4 shrink-0 text-muted-foreground transition-transform', open && 'rotate-90')} />
+          <span className="min-w-0 flex-1 text-xs font-semibold uppercase tracking-wide text-muted-foreground">{title}</span>
+          {/* A margem é a coluna da ação mais a do x: alinha com os valores das linhas. */}
+          {total !== null && <span className="px-1.5 font-medium tabular-nums lg:mr-38">{formatCurrency(total)}</span>}
+        </button>
+        {open && children}
+      </div>
+    )
+  }
 
   const renameCard = (c: CardGroup) =>
     setForm({
@@ -721,7 +798,7 @@ export function MonthPage() {
       <div key={c.paymentMethod.id} className="flex flex-col">
         <div
           className="flex min-h-11 cursor-pointer items-center gap-2 py-1.5 hover:bg-muted/50 max-lg:gap-0"
-          onClick={() => toggleCard(c.paymentMethod.id)}
+          onClick={() => toggleOpen(c.paymentMethod.id)}
         >
           {/* Botão para o teclado alcançar; o clique sobe para a linha. */}
           <button className="flex min-w-0 flex-1 items-center gap-1.5 text-left" aria-expanded={open}>
@@ -733,6 +810,10 @@ export function MonthPage() {
                 <span>
                   {shortDate(c.startDate)} a {shortDate(c.endDate)} · vence {shortDate(c.dueDate)}
                 </span>
+                {/* Para conferir com o app do banco, que não mostra o que ainda vai cair. */}
+                {c.startDate <= today && c.charged !== c.total && (
+                  <span className="text-foreground">já no cartão {formatCurrency(c.charged)}</span>
+                )}
                 <span className="lg:hidden">{badge}</span>
               </span>
             </span>
@@ -768,7 +849,7 @@ export function MonthPage() {
   }
 
   const recurringMeta = (item: CardItem) =>
-    `recorrente · dia ${item.bill?.dueDay ?? Number(item.date.slice(8, 10))}${item.transactionId ? '' : ' · previsto'}`
+    `recorrente · dia ${item.bill?.dueDay ?? Number(item.date.slice(8, 10))}${item.transactionId || item.date <= today ? '' : ' · previsto'}`
 
   /** Uma linha do balanço: rótulo, previsto e efetivo. `null` = não se aplica. */
   const line3 = (
@@ -871,7 +952,7 @@ export function MonthPage() {
       </div>
     )
   }
-  const { planned, actual } = month.totals
+  const { planned, actual, sections } = month.totals
 
   return (
     <div className="flex flex-col gap-5 max-lg:pb-20">
@@ -907,30 +988,44 @@ export function MonthPage() {
                 </p>
               )}
 
-              {month.cards.length > 0 && (
-                <>
-                  {heading('Cartões', planned.breakdown.cards)}
-                  <div className="divide-y divide-border/60">{month.cards.map(card)}</div>
-                </>
-              )}
+              {month.cards.length > 0 &&
+                section(
+                  'cards',
+                  'Cartões',
+                  sections.cards,
+                  <>
+                    <p className="px-1.5 text-xs text-muted-foreground">Pesa no balanço só no mês em que a fatura vence.</p>
+                    <div className="divide-y divide-border/60">{month.cards.map(card)}</div>
+                  </>,
+                )}
 
-              {heading('A pagar / receber', month.bills.length > 0 ? planned.breakdown.bills : null)}
-              {list(
-                month.bills.map((line) =>
-                  row(
-                    line,
-                    line.type === TransactionType.Income ? 'receive' : 'pay',
-                    // Conta única ou anual não tem dia fixo: mostra a data.
-                    line.bill?.dueDay ? `dia ${line.bill.dueDay}` : `vence em ${shortDate(line.date)}`,
+              {section(
+                'bills',
+                'A pagar / receber',
+                month.bills.length > 0 ? sections.bills : null,
+                list(
+                  month.bills.map((line) =>
+                    line.invoice
+                      ? invoiceRow(line)
+                      : row(
+                          line,
+                          line.type === TransactionType.Income ? 'receive' : 'pay',
+                          // Conta única ou anual não tem dia fixo: mostra a data.
+                          line.bill?.dueDay ? `dia ${line.bill.dueDay}` : `vence em ${shortDate(line.date)}`,
+                        ),
                   ),
+                  'Nada a pagar ou receber neste mês.',
                 ),
-                'Nada a pagar ou receber neste mês.',
               )}
 
-              {heading('Avulsos', month.entries.length > 0 ? planned.breakdown.entries : null)}
-              {list(
-                month.entries.map((line) => row(line, null, `${shortDate(line.date)} · ${line.paymentMethod}`)),
-                'Nenhum lançamento avulso neste mês.',
+              {section(
+                'entries',
+                'Outros',
+                month.entries.length > 0 ? sections.entries : null,
+                list(
+                  month.entries.map((line) => row(line, null, `${shortDate(line.date)} · ${line.paymentMethod}`)),
+                  'Nada em Outros neste mês.',
+                ),
               )}
             </>,
           )}
@@ -956,23 +1051,15 @@ export function MonthPage() {
               <dd className="text-right text-xs font-medium text-muted-foreground max-lg:hidden">Previsto</dd>
               <dd className="text-right text-xs font-medium text-muted-foreground max-lg:hidden">Efetivo</dd>
 
-              {line3('Receitas', [planned.income, actual.income], 'text-income')}
-              {line3('Despesas', [-planned.expense, -actual.expense], 'text-expense')}
-
-              <dt className="col-span-full pt-2 text-xs font-medium text-muted-foreground">Saldo de cada parte da lista</dt>
-              {line3('Cartões', [planned.breakdown.cards, actual.breakdown.cards], 'text-muted-foreground')}
-              {month.cards
-                .filter((c) => c.total > 0)
-                .map((c) =>
-                  line3(
-                    `· ${c.paymentMethod.description}`,
-                    [-c.total, c.status === 'paid' ? -c.total : 0],
-                    sub3,
-                    `card-${c.paymentMethod.id}`,
-                  ),
+              {line3('Rendas', [planned.income, actual.income], 'text-income')}
+              {line3('Contas', [planned.bills, actual.bills])}
+              {line3('Faturas', [planned.invoices, actual.invoices])}
+              {month.bills
+                .filter((line) => line.invoice)
+                .map((line) =>
+                  line3(`· ${line.paymentMethod}`, [-line.amount, line.status === 'paid' ? -line.amount : 0], sub3, line.key),
                 )}
-              {line3('A pagar / receber', [planned.breakdown.bills, actual.breakdown.bills], 'text-muted-foreground')}
-              {line3('Avulsos', [planned.breakdown.entries, actual.breakdown.entries], 'text-muted-foreground')}
+              {line3('Outros', [planned.entries, actual.entries])}
 
               <dt className="border-t border-border pt-2 font-semibold">Saldo</dt>
               {[planned.balance, actual.balance].map((balance, i) => (
@@ -988,7 +1075,7 @@ export function MonthPage() {
                 </dd>
               ))}
               <p className="col-span-full pt-2 text-xs text-muted-foreground">
-                Efetivo é o que já entrou ou saiu: no cartão, conta quando a fatura é paga.
+                Previsto é o mês inteiro; efetivo, o que já entrou ou saiu. O que você gasta agora no cartão pesa no mês em que a fatura vence.
               </p>
             </dl>,
           )}

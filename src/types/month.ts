@@ -39,6 +39,8 @@ export interface CardGroup {
   dueDate: string
   status: 'open' | 'closed' | 'paid'
   total: number
+  /** O que o banco já lançou na fatura: `total` menos o que ainda vai cair. */
+  charged: number
   items: CardItem[]
 }
 
@@ -58,26 +60,37 @@ export interface MonthLine {
   purchaseAmount: number | null
   /** Só nas contas pagas. */
   paidDate: string | null
-  /** Null no avulso. */
+  /** Null no avulso e na fatura. */
   bill: BillInfo | null
+  /** Só na linha da fatura: o que identifica qual pagar, e a janela dela. */
+  invoice: { paymentMethodId: string; startDate: string; endDate: string } | null
 }
 
+/** Receita positiva, despesa negativa: `balance` é a soma das outras. */
 export interface MonthTotals {
   income: number
-  expense: number
+  /** Contas a pagar, sem as faturas. */
+  bills: number
+  /** Faturas que vencem no mês. */
+  invoices: number
+  /** Gastos avulsos. */
+  entries: number
   balance: number
-  /** Saldo de cada seção: receita positiva, despesa negativa. */
-  breakdown: { bills: number; cards: number; entries: number }
 }
 
 /** Espelha o `MonthOutput` do backend (`GET /month`). */
 export interface MonthOutput {
   /** A fatura do ciclo que abre no mês, um por cartão. */
   cards: CardGroup[]
-  /** Contas fora do cartão, pendentes primeiro. */
+  /** Contas fora do cartão e as faturas que vencem no mês, pendentes primeiro. */
   bills: MonthLine[]
   /** Avulsos fora do cartão. */
   entries: MonthLine[]
   paymentMethods: { id: string; description: string; kind: PaymentMethodKind; closingDay: number | null }[]
-  totals: { planned: MonthTotals; actual: MonthTotals }
+  totals: {
+    planned: MonthTotals
+    actual: MonthTotals
+    /** Saldo de cada seção da lista. `cards` não entra no balanço. */
+    sections: { cards: number; bills: number; entries: number }
+  }
 }

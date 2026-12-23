@@ -43,7 +43,7 @@ export function payBill(
   return post(`/bills/${id}/pay`, data)
 }
 
-/** Fecha a fatura e quita tudo que está nela. */
-export function payConsolidated(cycleId: string): Promise<void> {
-  return post(`/consolidated/${cycleId}/pay`)
+/** Fecha a fatura e quita tudo que está nela. `date`: um dia dentro da janela. */
+export function payConsolidated(data: { paymentMethodId: string; date: string }): Promise<void> {
+  return post('/consolidated/pay', data)
 }
