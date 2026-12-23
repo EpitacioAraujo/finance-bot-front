@@ -340,6 +340,8 @@ export function MonthPage() {
     const { verb } = ACTIONS[action]
     setForm({
       title: `${verb} ${line.description}`,
+      // Já vem tudo preenchido: no celular, quase sempre é só confirmar.
+      noFocus: mobile,
       fields: [
         { key: 'amount', label: 'Valor', half: true, type: 'money', initial: String(line.amount), check: positive },
         { key: 'date', label: 'Data', type: 'date', half: true, initial: today, check: required('Informe a data') },
