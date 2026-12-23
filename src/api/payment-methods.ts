@@ -7,7 +7,7 @@ export function createPaymentMethod(data: {
   /** Só no crédito. */
   closingDay?: number
   dueDay?: number
-}): Promise<void> {
+}): Promise<{ id: string }> {
   return post('/payment-methods', data)
 }
 

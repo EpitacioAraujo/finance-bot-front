@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { Fragment, useEffect, useRef, useState } from 'react'
 import { flushSync } from 'react-dom'
 import { Dialog } from '@base-ui/react/dialog'
 import { Check, X } from 'lucide-react'
@@ -114,19 +114,30 @@ export function MoneyInput({
   )
 }
 
+type Values = Record<string, string>
+type Options = { value: string; label: string }[]
+
 export interface FormField {
   key: string
   label: string
   initial?: string
-  /** Com opções vira select; sem `initial`, o primeiro valor é o padrão. */
-  options?: { value: string; label: string }[]
-  /** `money`: máscara R$; o valor sai como número cru ('1234.56'). */
-  type?: 'text' | 'date' | 'money'
+  /**
+   * Com opções vira select; sem `initial`, o primeiro valor é o padrão. Como
+   * função, muda com as outras respostas: se a escolhida sai, vale a primeira.
+   */
+  options?: Options | ((values: Values) => Options)
+  /**
+   * `money`: máscara R$; o valor sai como número cru ('1234.56').
+   * `choice`: as opções lado a lado, para poucas e curtas.
+   */
+  type?: 'text' | 'date' | 'money' | 'choice'
+  /** Botão logo abaixo do campo, que recebe o que já foi digitado. */
+  action?: { label: string; onClick: (values: Values) => void }
   inputMode?: 'numeric'
   /** Ocupa uma coluna só (dia, valor); o resto ocupa a linha inteira. */
   half?: boolean
   /** Some conforme o que já foi escolhido (ex.: dias só no cartão). */
-  hidden?: (values: Record<string, string>) => boolean
+  hidden?: (values: Values) => boolean
   /** Confere antes de enviar; devolve a mensagem de erro, ou null se está certo. */
   check?: (value: string) => string | null
 }
@@ -147,12 +158,29 @@ export interface FormSpec {
   title: string
   message?: React.ReactNode
   fields: FormField[]
+  /** Já digitado antes de o modal abrir: conta como alteração, ao contrário de `initial`. */
+  values?: Values
+  /** Texto embaixo dos campos, que muda com as respostas. */
+  hint?: (values: Values) => string
+  /** Para onde voltar ao fechar. */
+  back?: FormSpec
   submitLabel?: string
   destructive?: boolean
   /** Botões à esquerda do rodapé (Desfazer, Remover…): cada um abre o próprio modal. */
   actions?: { label: string; onClick: () => void }[]
-  onSubmit: (values: Record<string, string>) => Promise<unknown>
+  onSubmit: (values: Values) => Promise<unknown>
 }
+
+const optionsOf = (f: FormField, values: Values) =>
+  typeof f.options === 'function' ? f.options(values) : f.options
+
+/** Troca pela primeira opção a escolha que as outras respostas tiraram da lista. */
+const settle = (fields: FormField[], values: Values) =>
+  fields.reduce((acc, f) => {
+    const options = typeof f.options === 'function' && f.options(acc)
+    if (!options || options.some((option) => option.value === acc[f.key])) return acc
+    return { ...acc, [f.key]: options[0]?.value ?? '' }
+  }, values)
 
 // 16px no celular: abaixo disso o Safari do iPhone dá zoom ao focar.
 const field =
@@ -164,13 +192,15 @@ const field =
  * algo digitado: aí só Cancelar e o X descartam.
  */
 export function FormModal({ spec, onClose }: { spec: FormSpec; onClose: () => void }) {
-  const [initial] = useState<Record<string, string>>(() =>
-    Object.fromEntries(
-      spec.fields.map((f) => [f.key, f.initial ?? f.options?.[0]?.value ?? '']),
+  // Na ordem dos campos: as opções de um podem depender dos anteriores.
+  const [initial] = useState<Values>(() =>
+    spec.fields.reduce<Values>(
+      (acc, f) => ({ ...acc, [f.key]: f.initial ?? optionsOf(f, acc)?.[0]?.value ?? '' }),
+      {},
     ),
   )
   const submitLabel = spec.submitLabel ?? 'Adicionar'
-  const [values, setValues] = useState(initial)
+  const [values, setValues] = useState(() => settle(spec.fields, { ...initial, ...spec.values }))
   const [saving, setSaving] = useState(false)
   const [errors, setErrors] = useState<Record<string, string>>({})
   const [held, setHeld] = useState(false)
@@ -221,7 +251,7 @@ export function FormModal({ spec, onClose }: { spec: FormSpec; onClose: () => vo
   }
 
   const set = (key: string, value: string) => {
-    setValues({ ...values, [key]: value })
+    setValues(settle(spec.fields, { ...values, [key]: value }))
     setErrors({ ...errors, [key]: '' })
   }
 
@@ -231,9 +261,9 @@ export function FormModal({ spec, onClose }: { spec: FormSpec; onClose: () => vo
         <Dialog.Backdrop className="fixed inset-0 z-50 bg-black/50 dark:bg-black/65" />
         <Dialog.Popup
           ref={popup}
-          // O primeiro campo, e não o X; sem campos, o Cancelar.
+          // O primeiro campo de preencher, e não o X; sem campos, o Cancelar.
           initialFocus={() =>
-            popup.current?.querySelector<HTMLElement>('input, select, [data-cancel]') ?? true
+            popup.current?.querySelector<HTMLElement>('input:not([type=radio]), select, [data-cancel]') ?? true
           }
           className="fixed inset-x-0 bottom-0 z-50 mx-auto w-full max-w-md rounded-t-xl bg-popover text-popover-foreground shadow-xl dark:border dark:border-border outline-none sm:top-1/2 sm:bottom-auto sm:-translate-y-1/2 sm:rounded-xl"
         >
@@ -271,45 +301,81 @@ export function FormModal({ spec, onClose }: { spec: FormSpec; onClose: () => vo
                 <div className="grid grid-cols-2 gap-3">
                   {spec.fields
                     .filter((f) => !f.hidden?.(values))
-                    .map((f) => (
-                      <label key={f.key} data-field={f.key} className={cn('flex flex-col gap-1.5', !f.half && 'col-span-2')}>
-                        <span className="text-xs font-medium text-muted-foreground">{f.label}</span>
-                        {f.options ? (
-                          <select
-                            className={field}
-                            value={values[f.key]}
-                            onChange={(e) => set(f.key, e.target.value)}
-                          >
-                            {f.options.map((option) => (
-                              <option key={option.value} value={option.value}>
+                    .map((f) =>
+                      f.type === 'choice' ? (
+                        <fieldset key={f.key} className={cn('flex min-w-0 flex-col gap-1.5', !f.half && 'col-span-2')}>
+                          <legend className="mb-1.5 text-xs font-medium text-muted-foreground">{f.label}</legend>
+                          <div className="flex h-10 rounded-md border border-input bg-background p-0.5">
+                            {optionsOf(f, values)?.map((option) => (
+                              <label
+                                key={option.value}
+                                className="flex flex-1 cursor-pointer items-center justify-center rounded px-1 text-sm whitespace-nowrap text-muted-foreground has-checked:bg-primary has-checked:font-medium has-checked:text-primary-foreground has-focus-visible:ring-2 has-focus-visible:ring-ring"
+                              >
+                                <input
+                                  type="radio"
+                                  name={f.key}
+                                  className="sr-only"
+                                  checked={values[f.key] === option.value}
+                                  onChange={() => set(f.key, option.value)}
+                                />
                                 {option.label}
-                              </option>
+                              </label>
                             ))}
-                          </select>
-                        ) : f.type === 'money' ? (
-                          <MoneyInput
-                            className={field}
-                            value={values[f.key]}
-                            onChange={(value) => set(f.key, value)}
-                          />
-                        ) : (
-                          <input
-                            type={f.type ?? 'text'}
-                            inputMode={f.inputMode}
-                            className={field}
-                            value={values[f.key]}
-                            onChange={(e) => set(f.key, e.target.value)}
-                          />
-                        )}
-                        {errors[f.key] && (
-                          <span role="alert" className="text-xs text-red-600 dark:text-red-400">
-                            {errors[f.key]}
-                          </span>
-                        )}
-                      </label>
-                    ))}
+                          </div>
+                        </fieldset>
+                      ) : (
+                        <Fragment key={f.key}>
+                          <label data-field={f.key} className={cn('flex flex-col gap-1.5', !f.half && 'col-span-2')}>
+                            <span className="text-xs font-medium text-muted-foreground">{f.label}</span>
+                            {f.options ? (
+                              <select
+                                className={field}
+                                value={values[f.key]}
+                                onChange={(e) => set(f.key, e.target.value)}
+                              >
+                                {optionsOf(f, values)?.map((option) => (
+                                  <option key={option.value} value={option.value}>
+                                    {option.label}
+                                  </option>
+                                ))}
+                              </select>
+                            ) : f.type === 'money' ? (
+                              <MoneyInput
+                                className={field}
+                                value={values[f.key]}
+                                onChange={(value) => set(f.key, value)}
+                              />
+                            ) : (
+                              <input
+                                type={f.type ?? 'text'}
+                                inputMode={f.inputMode}
+                                className={field}
+                                value={values[f.key]}
+                                onChange={(e) => set(f.key, e.target.value)}
+                              />
+                            )}
+                            {errors[f.key] && (
+                              <span role="alert" className="text-xs text-red-600 dark:text-red-400">
+                                {errors[f.key]}
+                              </span>
+                            )}
+                          </label>
+                          {f.action && (
+                            <button
+                              type="button"
+                              className="min-h-11 self-end justify-self-start text-sm underline underline-offset-4 hover:no-underline sm:min-h-10"
+                              disabled={saving}
+                              onClick={() => f.action!.onClick(values)}
+                            >
+                              {f.action.label}
+                            </button>
+                          )}
+                        </Fragment>
+                      ),
+                    )}
                 </div>
               )}
+              {spec.hint && <p className="text-xs text-muted-foreground">{spec.hint(values)}</p>}
             </div>
 
             {/* Fora da parte que rola: em tela baixa ficariam escondidos. */}

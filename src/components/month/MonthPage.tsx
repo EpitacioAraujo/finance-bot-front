@@ -159,8 +159,8 @@ export function MonthPage() {
   const billMonth = competencia > competenciaAtual() ? competencia : competenciaAtual()
 
   /** No cartão, o mês é o da fatura que recebe a compra: a que abre nele. */
-  const entryMonth = (date: string, paymentMethodId: string) => {
-    const closingDay = month?.paymentMethods.find((method) => method.id === paymentMethodId)?.closingDay
+  const entryMonth = (date: string, paymentMethodId: string, methods = month?.paymentMethods ?? []) => {
+    const closingDay = methods.find((method) => method.id === paymentMethodId)?.closingDay
     const own = date.slice(0, 7)
     return closingDay && Number(date.slice(8, 10)) < closingDay ? shiftMonth(own, -1) : own
   }
@@ -183,129 +183,169 @@ export function MonthPage() {
       return next
     })
 
-  const newBill = () =>
-    setForm({
-      title: 'Novo a pagar / receber',
-      message: 'Repete todo mês, fora do cartão: aluguel, energia, salário, vale-refeição…',
+  /**
+   * Todo cadastro da lista. As respostas dizem o que gravar: "uma vez" é um
+   * lançamento; "todo mês" é uma conta, que no cartão cai sozinha na fatura.
+   * `methods` e `values` só vêm de quem volta depois de criar uma forma nova.
+   */
+  const addForm = ({
+    card,
+    monthly = false,
+    methods = month?.paymentMethods ?? [],
+    values,
+  }: {
+    card?: CardGroup
+    monthly?: boolean
+    methods?: MonthOutput['paymentMethods']
+    values?: Record<string, string>
+  }): FormSpec => {
+    const isCredit = (v: Record<string, string>) =>
+      methods.find((method) => method.id === v.paymentMethodId)?.kind === 'credit'
+    return {
+      title: 'Adicionar',
+      message: card && `Fatura do ${card.paymentMethod.description}: compras de ${shortDate(card.startDate)} a ${shortDate(card.endDate)}.`,
+      values,
       fields: [
-        { key: 'description', label: 'Descrição', check: required('Informe a descrição') },
         {
           key: 'type',
-          label: 'Tipo',
+          label: 'Saiu ou entrou?',
+          type: 'choice',
           half: true,
           options: [
-            { value: TransactionType.Expense, label: 'A pagar' },
-            { value: TransactionType.Income, label: 'A receber' },
+            { value: TransactionType.Expense, label: 'Saiu' },
+            { value: TransactionType.Income, label: 'Entrou' },
           ],
         },
-        { key: 'day', label: 'Dia do mês', half: true, initial: '15', inputMode: 'numeric', check: between(1, 31) },
-        { key: 'amount', label: 'Valor previsto', half: true, type: 'money', check: positive },
-        { key: 'paymentMethodId', label: 'Forma de pagamento', half: true, options: cashMethods },
-      ],
-      onSubmit: (v) =>
-        run(
-          createBill({
-            description: v.description,
-            type: v.type as TransactionType,
-            predictedAmount: Number(v.amount),
-            frequency: 'monthly',
-            dueDay: Number(v.day),
-            paymentMethodId: v.paymentMethodId,
-          }),
-        ).then(() => created(v.description, billMonth)),
-    })
-
-  const newRecurring = (cardId?: string) =>
-    setForm({
-      title: 'Nova recorrência no cartão',
-      message: 'Repete todo mês e cai sozinha na fatura (academia, streaming…).',
-      fields: [
+        {
+          key: 'repeat',
+          label: 'Repete?',
+          type: 'choice',
+          half: true,
+          initial: monthly ? 'monthly' : 'once',
+          options: [
+            { value: 'once', label: 'Uma vez' },
+            { value: 'monthly', label: 'Todo mês' },
+          ],
+        },
         { key: 'description', label: 'Descrição', check: required('Informe a descrição') },
-        { key: 'day', label: 'Dia da cobrança', half: true, initial: '10', inputMode: 'numeric', check: between(1, 31) },
         { key: 'amount', label: 'Valor', half: true, type: 'money', check: positive },
-        { key: 'paymentMethodId', label: 'Cartão', options: creditMethods, initial: cardId },
-      ],
-      onSubmit: (v) =>
-        run(
-          createBill({
-            description: v.description,
-            type: TransactionType.Expense,
-            predictedAmount: Number(v.amount),
-            frequency: 'monthly',
-            dueDay: Number(v.day),
-            paymentMethodId: v.paymentMethodId,
-          }),
-        ).then(() => created(v.description, billMonth)),
-    })
-
-  /** Sem cartão escolhido, o lançamento pergunta a forma; parcelas só no crédito. */
-  const newEntry = (card?: CardGroup) =>
-    setForm({
-      title: card ? `Novo gasto · ${card.paymentMethod.description}` : 'Novo gasto',
-      message: card && `Nesta fatura entram compras de ${shortDate(card.startDate)} a ${shortDate(card.endDate)}.`,
-      fields: [
-        { key: 'description', label: 'Descrição', check: required('Informe a descrição') },
-        { key: 'date', label: 'Data', type: 'date', half: true, initial: defaultDate(card ? { from: card.startDate, to: card.endDate } : range), check: required('Informe a data') },
-        { key: 'amount', label: 'Valor total', half: true, type: 'money', check: positive },
-        ...(card
-          ? []
-          : [
-              {
-                key: 'paymentMethodId',
-                label: 'Forma de pagamento',
-                options: [...cashMethods, ...creditMethods],
-              },
-            ]),
+        {
+          key: 'date',
+          label: 'Data',
+          type: 'date',
+          half: true,
+          initial: defaultDate(card ? { from: card.startDate, to: card.endDate } : range),
+          check: required('Informe a data'),
+          hidden: (v) => v.repeat === 'monthly',
+        },
+        {
+          key: 'day',
+          label: 'Dia do mês',
+          half: true,
+          initial: String(Number(today.slice(8))),
+          inputMode: 'numeric',
+          check: between(1, 31),
+          hidden: (v) => v.repeat !== 'monthly',
+        },
+        {
+          key: 'paymentMethodId',
+          label: 'Forma de pagamento',
+          initial: card?.paymentMethod.id,
+          // Fora do cartão primeiro: é o padrão. Dinheiro que entra não cai em fatura.
+          options: (v) =>
+            [
+              ...methods.filter((method) => method.kind !== 'credit'),
+              ...methods.filter((method) => method.kind === 'credit' && v.type === TransactionType.Expense),
+            ].map((method) => ({ value: method.id, label: method.description })),
+          check: required('Crie uma forma de pagamento que não seja cartão de crédito'),
+          action: {
+            label: '+ Nova forma',
+            onClick: (typed) =>
+              setForm({
+                ...newMethod((method) =>
+                  addForm({ card, monthly, methods: [...methods, method], values: { ...typed, paymentMethodId: method.id } }),
+                ),
+                back: addForm({ card, monthly, methods, values: typed }),
+              }),
+          },
+        },
         {
           key: 'installments',
           label: 'Parcelas',
           half: true,
           initial: '1',
-          inputMode: 'numeric' as const,
+          inputMode: 'numeric',
           check: between(1, 99),
-          hidden: (v: Record<string, string>) => !card && kindOf(v.paymentMethodId) !== 'credit',
+          hidden: (v) => v.repeat === 'monthly' || !isCredit(v),
         },
       ],
-      onSubmit: (v) => {
-        const paymentMethodId = card?.paymentMethod.id ?? v.paymentMethodId
-        return run(
+      hint: (v) =>
+        v.repeat !== 'monthly'
+          ? isCredit(v)
+            ? 'Entra na fatura do cartão. Parcelado, o valor é o da compra inteira.'
+            : `Conta como já ${v.type === TransactionType.Income ? 'recebido' : 'pago'} nessa data.`
+          : isCredit(v)
+            ? 'Cai sozinho na fatura todo mês.'
+            : `Aparece todo mês em "A pagar / receber", para você marcar quando ${v.type === TransactionType.Income ? 'receber' : 'pagar'}.`,
+      onSubmit: async (v) => {
+        const common = {
+          description: v.description,
+          type: v.type as TransactionType,
+          paymentMethodId: v.paymentMethodId,
+        }
+        if (v.repeat === 'monthly') {
+          await run(createBill({ ...common, predictedAmount: Number(v.amount), frequency: 'monthly', dueDay: Number(v.day) }))
+          created(v.description, billMonth)
+          return
+        }
+        await run(
           createTransaction({
-            description: v.description,
+            ...common,
             amount: Number(v.amount),
-            type: TransactionType.Expense,
-            paymentMethodId,
             date: v.date,
-            installments: kindOf(paymentMethodId) === 'credit' ? Number(v.installments) : undefined,
+            installments: isCredit(v) ? Number(v.installments) : undefined,
           }),
-        ).then(() => created(v.description, entryMonth(v.date, paymentMethodId)))
+        )
+        created(v.description, entryMonth(v.date, v.paymentMethodId, methods))
       },
-    })
+    }
+  }
 
-  /** `missing`: aberto por quem precisava de uma forma que ainda não existe. */
-  const newMethod = (missing?: { message: string; kind: PaymentMethodKind }) =>
-    setForm({
-      title: 'Nova forma de pagamento',
-      message: missing?.message ?? 'Cartão de crédito vira um grupo na lista; as outras formas aparecem nos avulsos.',
-      fields: [
-        { key: 'description', label: 'Nome (ex.: Nubank PF)', check: required('Informe o nome') },
-        {
-          key: 'kind',
-          label: 'Tipo',
-          initial: missing?.kind,
-          options: KIND_ORDER.map((kind) => ({ value: kind, label: PAYMENT_METHOD_KIND_LABELS[kind] })),
-        },
-        { key: 'closingDay', label: 'Dia do fechamento', half: true, inputMode: 'numeric', check: between(1, 31), hidden: (v) => v.kind !== 'credit' },
-        { key: 'dueDay', label: 'Dia do vencimento', half: true, inputMode: 'numeric', check: between(1, 31), hidden: (v) => v.kind !== 'credit' },
-      ],
-      onSubmit: (v) =>
-        run(
-          createPaymentMethod({
-            description: v.description,
-            kind: v.kind as PaymentMethodKind,
-            ...(v.kind === 'credit' && { closingDay: Number(v.closingDay), dueDay: Number(v.dueDay) }),
-          }),
-        ).then(() => created(v.description)),
-    })
+  /** Quem precisa de uma forma para seguir abre aqui; `next` recebe a criada. */
+  const newMethod = (next: (method: MonthOutput['paymentMethods'][number]) => FormSpec): FormSpec => ({
+    title: 'Nova forma de pagamento',
+    message: 'Cartão de crédito vira um grupo na lista; as outras formas aparecem nos avulsos.',
+    fields: [
+      { key: 'description', label: 'Nome (ex.: Nubank PF)', check: required('Informe o nome') },
+      {
+        key: 'kind',
+        label: 'Tipo',
+        options: KIND_ORDER.map((kind) => ({ value: kind, label: PAYMENT_METHOD_KIND_LABELS[kind] })),
+      },
+      { key: 'closingDay', label: 'Dia do fechamento', half: true, inputMode: 'numeric', check: between(1, 31), hidden: (v) => v.kind !== 'credit' },
+      { key: 'dueDay', label: 'Dia do vencimento', half: true, inputMode: 'numeric', check: between(1, 31), hidden: (v) => v.kind !== 'credit' },
+    ],
+    onSubmit: async (v) => {
+      const kind = v.kind as PaymentMethodKind
+      const closingDay = kind === 'credit' ? Number(v.closingDay) : null
+      const { id } = await createPaymentMethod({
+        description: v.description,
+        kind,
+        ...(closingDay !== null && { closingDay, dueDay: Number(v.dueDay) }),
+      })
+      current.current.load()
+      created(v.description)
+      setForm(next({ id, description: v.description.trim(), kind, closingDay }))
+    },
+  })
+
+  /** Sem nenhuma forma não há o que preencher: começa por ela. */
+  const add = (options: { card?: CardGroup; monthly?: boolean } = {}) =>
+    setForm(
+      month?.paymentMethods.length === 0
+        ? newMethod((method) => addForm({ methods: [method] }))
+        : addForm(options),
+    )
 
   /** O valor do mês pode vir diferente do previsto: o pagamento grava o real. */
   const pay = (line: MonthLine, action: LineAction) => {
@@ -335,20 +375,6 @@ export function MonthPage() {
         ),
     })
   }
-
-  const addButton = (label: string, onClick: () => void, text?: string) => (
-    <Button
-      variant={text ? 'outline' : 'ghost'}
-      size={text ? 'xs' : 'icon-xs'}
-      className={cn('shrink-0', text ? 'max-lg:h-10 max-lg:px-3' : 'max-lg:size-11')}
-      aria-label={label}
-      title={label}
-      onClick={onClick}
-    >
-      <Plus className="size-3.5" />
-      {text}
-    </Button>
-  )
 
   /**
    * Uma linha; clicar nela edita. `bill` é conta: a edição vai para o cadastro
@@ -471,7 +497,7 @@ export function MonthPage() {
       const methods =
         method === undefined || (bill && !forecast)
           ? []
-          : line.billId !== null || line.tranche
+          : line.billId !== null || line.tranche || line.type === TransactionType.Income
             ? methodOptions(credit)
             : [...cashMethods, ...creditMethods]
       setForm({
@@ -724,7 +750,16 @@ export function MonthPage() {
           <span className="whitespace-nowrap px-1.5 text-right font-medium tabular-nums lg:w-28">{formatCurrency(c.total)}</span>
           <span className="text-right max-lg:hidden lg:w-28">{badge}</span>
           <span className="flex" onClick={(e) => e.stopPropagation()}>
-            {addButton(`Novo gasto em ${c.paymentMethod.description}`, () => newEntry(c))}
+            <Button
+              variant="ghost"
+              size="icon-xs"
+              className="max-lg:size-11"
+              aria-label={`Adicionar em ${c.paymentMethod.description}`}
+              title={`Adicionar em ${c.paymentMethod.description}`}
+              onClick={() => add({ card: c })}
+            >
+              <Plus className="size-3.5" />
+            </Button>
           </span>
         </div>
         {open && (
@@ -742,7 +777,7 @@ export function MonthPage() {
               'Nada nesta fatura.',
             )}
             <div className="flex flex-wrap gap-1 py-1">
-              <Button variant="ghost" size="xs" className="max-lg:h-10" onClick={() => newRecurring(c.paymentMethod.id)}>
+              <Button variant="ghost" size="xs" className="max-lg:h-10" onClick={() => add({ card: c, monthly: true })}>
                 <Plus className="size-3.5" /> Recorrência
               </Button>
               <Button variant="ghost" size="xs" className="max-lg:h-10" onClick={() => renameCard(c)}>
@@ -861,27 +896,6 @@ export function MonthPage() {
   }
   const { planned, actual } = month.totals
 
-  const additions = [
-    ...(month.paymentMethods.length > 0 ? [{ label: 'Novo gasto', text: 'Gasto', onClick: () => newEntry() }] : []),
-    {
-      label: 'Novo a pagar / receber',
-      text: 'A pagar / receber',
-      onClick: () =>
-        cashMethods.length > 0
-          ? newBill()
-          : newMethod({ message: 'Para cadastrar algo a pagar ou a receber, crie antes uma forma fora do cartão (Pix, débito…).', kind: 'pix' }),
-    },
-    {
-      label: 'Nova recorrência no cartão',
-      text: 'Recorrência no cartão',
-      onClick: () =>
-        creditMethods.length > 0
-          ? newRecurring()
-          : newMethod({ message: 'Para cadastrar uma recorrência no cartão, crie antes um cartão de crédito.', kind: 'credit' }),
-    },
-    { label: 'Nova forma de pagamento', text: 'Forma de pagamento', onClick: () => newMethod() },
-  ]
-
   return (
     <div className="flex flex-col gap-5 max-lg:pb-20">
       {header}
@@ -906,23 +920,9 @@ export function MonthPage() {
         <div className={cn('min-w-0 lg:col-span-2', onTab('list'))}>
           {block(
             'Lançamentos',
-            <>
-              <div className="sm:hidden">
-                <ActionMenu
-                  trigger={
-                    <Button variant="outline" size="xs" className="h-10 px-3">
-                      <Plus className="size-3.5" /> Adicionar
-                    </Button>
-                  }
-                  items={additions.map(({ text, onClick }) => ({ label: text, onClick }))}
-                />
-              </div>
-              <div className="flex flex-wrap gap-2 max-sm:hidden">
-                {additions.map(({ label, text, onClick }) => (
-                  <Fragment key={text}>{addButton(label, onClick, text)}</Fragment>
-                ))}
-              </div>
-            </>,
+            <Button size="sm" className="max-lg:h-11 max-lg:px-4" onClick={() => add()}>
+              <Plus /> Adicionar
+            </Button>,
             <>
               {month.paymentMethods.length === 0 && (
                 <p className="text-xs text-muted-foreground">
@@ -1041,7 +1041,8 @@ export function MonthPage() {
       </nav>
 
       {/* A key remonta o modal quando um menu abre outro (Remover, Desfazer). */}
-      {form && <FormModal key={form.title} spec={form} onClose={() => setForm(null)} />}
+      {/* Só fecha a si mesmo: quem salvou pode já ter aberto o próximo. */}
+      {form && <FormModal key={form.title} spec={form} onClose={() => setForm((now) => (now === form ? (form.back ?? null) : now))} />}
     </div>
   )
 }
