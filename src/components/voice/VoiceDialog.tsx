@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { Dialog } from '@base-ui/react/dialog'
 import { Mic, Send, X } from 'lucide-react'
+import type { ChatFocus } from '@/api/chat'
 import { MAX_MS, useRecorder } from '@/hooks/use-recorder'
 import { VoiceWaves } from './VoiceWaves'
 
@@ -30,8 +31,8 @@ function Elapsed() {
   )
 }
 
-export function VoiceDialog({ onClose }: { onClose: () => void }) {
-  const { state, analyser, reply, error, start, stop } = useRecorder()
+export function VoiceDialog({ focus, onClose }: { focus?: ChatFocus; onClose: () => void }) {
+  const { state, analyser, reply, error, start, stop } = useRecorder(focus)
   const busy = state === 'sending'
   const recording = state === 'recording'
   const mic = useRef<HTMLButtonElement>(null)
@@ -68,6 +69,11 @@ export function VoiceDialog({ onClose }: { onClose: () => void }) {
             className="flex flex-col items-center gap-8"
             onClick={(event) => event.stopPropagation()}
           >
+            {focus && (
+              <p className="max-w-sm px-6 text-center text-sm break-words text-white/80">
+                Sobre: <span className="font-medium text-white">{focus.description}</span>
+              </p>
+            )}
             <VoiceWaves analyser={analyser} loading={busy} />
 
             <div

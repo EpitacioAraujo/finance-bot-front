@@ -1,8 +1,12 @@
-import { useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { flushSync } from 'react-dom'
 import { Dialog } from '@base-ui/react/dialog'
 import { Check, ChevronLeft, ChevronRight, Plus, X } from 'lucide-react'
 import { Select } from '@/components/ui/select'
+import { VoiceFab } from '@/components/voice/VoiceFab'
+import { useMobile } from '@/hooks/use-mobile'
+import { FINANCE_CHANGED } from '@/lib/events'
+import type { ChatFocus } from '@/api/chat'
 import { cn } from '@/lib/utils'
 import { formatCurrency, parseMoney } from '@/lib/format'
 
@@ -113,8 +117,8 @@ export interface FormSpec {
   hint?: (values: Values) => string
   /** Para onde voltar ao fechar. */
   back?: FormSpec
-  /** Abre sem foco em campo: no celular o teclado cobriria o botão de confirmar. */
-  noFocus?: boolean
+  /** A linha de que o modal trata: o assistente de voz sabe de quem se fala. */
+  focus?: ChatFocus
   submitLabel?: string
   destructive?: boolean
   /** Botões à esquerda do rodapé (Desfazer, Remover…): cada um abre o próprio modal. */
@@ -154,6 +158,8 @@ const FOCUS = 'input:not([aria-hidden]), [role=combobox], [data-chosen], [data-c
  * Cancelar e confirmar. Enter confirma, Esc ou clicar fora fecha — menos com
  * algo digitado: aí só Cancelar e o X descartam. Com `step`, vira um campo por
  * tela: tocar numa opção já avança, e Enter continua.
+ *
+ * No celular desce do topo: embaixo ficam o teclado e o botão de voz.
  */
 export function FormModal({ spec, onClose }: { spec: FormSpec; onClose: () => void }) {
   // Na ordem dos campos: as opções de um podem depender dos anteriores.
@@ -171,6 +177,7 @@ export function FormModal({ spec, onClose }: { spec: FormSpec; onClose: () => vo
   // No próprio modal: no celular um toast cobriria Cancelar e Salvar.
   const [failure, setFailure] = useState<string | null>(null)
   const popup = useRef<HTMLDivElement>(null)
+  const mobile = useMobile()
 
   const [step, setStep] = useState(spec.step)
   const visible = spec.fields.filter((f) => !f.hidden?.(values))
@@ -211,6 +218,17 @@ export function FormModal({ spec, onClose }: { spec: FormSpec; onClose: () => vo
     else next()
   }
 
+  // O que o assistente gravou pode ter mudado esta linha: ao fechar a voz, o
+  // modal fecha junto, a não ser que haja algo digitado.
+  const spoke = useRef(false)
+  useEffect(() => {
+    const mark = () => {
+      spoke.current = true
+    }
+    window.addEventListener(FINANCE_CHANGED, mark)
+    return () => window.removeEventListener(FINANCE_CHANGED, mark)
+  }, [])
+
   const submit = async () => {
     const found: Record<string, string> = {}
     for (const f of spec.fields) {
@@ -250,12 +268,15 @@ export function FormModal({ spec, onClose }: { spec: FormSpec; onClose: () => vo
         <Dialog.Backdrop className="fixed inset-0 z-50 bg-black/50 dark:bg-black/65" />
         <Dialog.Popup
           ref={popup}
-          initialFocus={() => (spec.noFocus ? popup.current : popup.current?.querySelector<HTMLElement>(FOCUS)) ?? true}
-          className="fixed inset-x-0 bottom-0 z-50 mx-auto w-full max-w-md rounded-t-xl bg-popover text-popover-foreground shadow-xl dark:border dark:border-border outline-none sm:top-1/2 sm:bottom-auto sm:-translate-y-1/2 sm:rounded-xl"
+          // Celular: sem foco em campo, senão o teclado abre e cobre o botão de voz.
+          initialFocus={() => (mobile && !step ? popup.current : popup.current?.querySelector<HTMLElement>(FOCUS)) ?? true}
+          // A tela toda, para o botão de voz caber dentro do modal. O toque no vazio fecha.
+          className="fixed inset-0 z-50 flex flex-col outline-none sm:justify-center"
+          onPointerDown={(e) => e.target === e.currentTarget && leave(onClose)}
         >
           {/* Cabeçalho e botões fixos: em tela baixa, ou com o teclado aberto, quem rola é o meio. */}
           <form
-            className="flex max-h-[90dvh] flex-col gap-4 py-5"
+            className="mx-auto flex max-h-[calc(100dvh-5.5rem)] w-full max-w-md flex-col gap-4 rounded-b-xl bg-popover pt-[calc(env(safe-area-inset-top)+1.25rem)] pb-5 text-popover-foreground shadow-xl transition-transform duration-200 motion-reduce:transition-none max-sm:starting:-translate-y-full sm:rounded-xl dark:border dark:border-border"
             noValidate
             onSubmit={(e) => {
               e.preventDefault()
@@ -433,6 +454,7 @@ export function FormModal({ spec, onClose }: { spec: FormSpec; onClose: () => vo
               </div>
             </div>
           </form>
+          <VoiceFab focus={spec.focus} onClose={() => spoke.current && !dirty && onClose()} />
         </Dialog.Popup>
       </Dialog.Portal>
     </Dialog.Root>

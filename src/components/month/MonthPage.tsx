@@ -6,6 +6,7 @@ import { Button, buttonVariants } from '@/components/ui/button'
 import { ActionMenu } from '@/components/ui/menu'
 import { MonthSelector } from '@/components/MonthSelector'
 import { getMonth } from '@/api/month'
+import type { ChatFocus } from '@/api/chat'
 import { createBill, deleteBill, payBill, payConsolidated, updateBill } from '@/api/bills'
 import { createTransaction, deleteTransaction, updateTransaction } from '@/api/transactions'
 import { createPaymentMethod, updatePaymentMethod } from '@/api/payment-methods'
@@ -65,6 +66,15 @@ const cardLine = (item: CardItem, card: CardGroup): MonthLine => ({
   paidDate: null,
   bill: item.bill,
   invoice: null,
+})
+
+/** Em parcela, o valor é o da compra inteira: é o que se edita. */
+const lineFocus = (line: MonthLine): ChatFocus => ({
+  description: line.description,
+  date: line.paidDate ?? line.date,
+  amount: line.purchaseAmount ?? line.amount,
+  billId: line.billId,
+  transactionId: line.transactionId,
 })
 
 /**
@@ -342,8 +352,7 @@ export function MonthPage() {
     const { verb } = ACTIONS[action]
     setForm({
       title: `${verb} ${line.description}`,
-      // Já vem tudo preenchido: no celular, quase sempre é só confirmar.
-      noFocus: mobile,
+      focus: lineFocus(line),
       fields: [
         { key: 'amount', label: 'Valor', half: true, type: 'money', initial: String(line.amount), check: positive },
         { key: 'date', label: 'Data', type: 'date', half: true, initial: today, check: required('Informe a data') },
@@ -482,6 +491,7 @@ export function MonthPage() {
       if (!months.includes(initial)) months.push(initial)
       setForm({
         title: current ? `Mudar o fim de ${line.description}` : `Encerrar ${line.description}`,
+        focus: lineFocus(line),
         message: 'Depois do último mês ela não aparece mais. O que já passou e o que já foi pago continuam.',
         fields: [
           {
@@ -557,6 +567,7 @@ export function MonthPage() {
             : [...cashMethods, ...creditMethods]
       setForm({
         title: line.description,
+        focus: lineFocus(line),
         message: sub ?? undefined,
         fields: [
           { key: 'description', label: bill && line.bill!.recurring ? 'Descrição (todos os meses)' : 'Descrição', initial: line.description, check: required('Informe a descrição') },

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { toast } from 'sonner'
-import { sendAudio, type ChatReply } from '@/api/chat'
+import { sendAudio, type ChatFocus, type ChatReply } from '@/api/chat'
 import { FINANCE_CHANGED } from '@/lib/events'
 
 export type VoiceState = 'idle' | 'recording' | 'sending' | 'denied' | 'error'
@@ -20,7 +20,7 @@ const pickMime = (): string =>
  * `start` começa a gravar e `stop` envia; segurar ou tocar é com quem chama. Ao
  * parar, sobe o áudio, espera a resposta e toca de volta — sem fila, sem polling.
  */
-export function useRecorder() {
+export function useRecorder(focus?: ChatFocus) {
   const [state, setState] = useState<VoiceState>('idle')
   const [analyser, setAnalyser] = useState<AnalyserNode | null>(null)
   const [reply, setReply] = useState<ChatReply | null>(null)
@@ -125,7 +125,7 @@ export function useRecorder() {
       }
 
       setState('sending')
-      sendAudio(blob)
+      sendAudio(blob, focus)
         .then((data) => {
           // O assistente pode ter gravado algo: a tela do mês recarrega.
           window.dispatchEvent(new Event(FINANCE_CHANGED))
@@ -159,7 +159,7 @@ export function useRecorder() {
     setState('recording')
     timer.current = window.setTimeout(() => rec.stop(), MAX_MS)
     if (stopped.current) rec.stop()
-  }, [state, release, hush])
+  }, [state, release, hush, focus])
 
   const stop = useCallback(() => {
     stopped.current = true
