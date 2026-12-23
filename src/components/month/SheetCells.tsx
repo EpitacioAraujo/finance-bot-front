@@ -1,14 +1,18 @@
-import { Fragment, useEffect, useRef, useState } from 'react'
+import { useRef, useState } from 'react'
 import { flushSync } from 'react-dom'
 import { Dialog } from '@base-ui/react/dialog'
-import { Check, X } from 'lucide-react'
-import { NumericFormat } from 'react-number-format'
+import { Check, ChevronLeft, ChevronRight, Plus, X } from 'lucide-react'
+import { Select } from '@/components/ui/select'
 import { cn } from '@/lib/utils'
-import { parseMoney } from '@/lib/format'
+import { formatCurrency, parseMoney } from '@/lib/format'
+
+/** Doze algarismos: até R$ 9.999.999.999,99. */
+const MAX_DIGITS = 12
 
 /**
- * Campo de dinheiro com máscara R$ 1.234,56. `value` e `onChange` trocam o
- * número cru ('1234.56'): a máscara é só da tela.
+ * Campo de dinheiro como em maquininha: cada algarismo entra pela direita, a
+ * partir dos centavos (1 → 0,01; 100 → 1,00), e apagar tira o último. `value` e
+ * `onChange` trocam o número cru ('1234.56'): a máscara é só da tela.
  */
 export function MoneyInput({
   value,
@@ -19,98 +23,42 @@ export function MoneyInput({
   onChange: (value: string) => void
   className?: string
 }) {
-  const wrapper = useRef<HTMLSpanElement>(null)
-  const change = useRef(onChange)
-  useEffect(() => {
-    change.current = onChange
-  })
-
-  // O ponto digitado pode ser decimal ('12.50') ou milhar ('1.500'). Entra como
-  // decimal e, no terceiro dígito depois dele, vira milhar. `beforeinput` e não
-  // `keydown`, que no teclado do Android não diz qual tecla foi.
-  useEffect(() => {
-    let dot: { base: string; digits: string } | null = null
-    const onBeforeInput = (event: Event) => {
-      const { data, inputType } = event as InputEvent
-      const input = event.target as HTMLInputElement
-      if (data === '.') {
-        const comma = input.value.indexOf(',')
-        const end = comma < 0 ? input.value.length : comma
-        // Nas casas já preenchidas, a máscara põe o cursor logo depois da vírgula.
-        const caret = input.selectionStart
-        const atEnd = caret === input.selectionEnd && (caret === end || caret === end + 1)
-        dot = atEnd ? { base: input.value.slice(0, end).replace(/\D/g, ''), digits: '' } : null
-        return
-      }
-      if (!dot || inputType.startsWith('delete') || !data || !/^\d$/.test(data)) {
-        dot = null
-        return
-      }
-      // Só continua o mesmo número: campo selecionado ou mudado por fora recomeça.
-      const [whole, cents] = input.value.split(',')
-      const same =
-        input.selectionStart === input.selectionEnd &&
-        whole.replace(/\D/g, '') === dot.base &&
-        cents === dot.digits.padEnd(2, '0')
-      if (!same) {
-        dot = null
-        return
-      }
-      dot.digits += data
-      if (dot.digits.length < 3) return
-      event.preventDefault()
-      const next = dot.base + dot.digits
-      dot = null
-      // Na hora, e com o cursor antes da vírgula: a próxima tecla já continua
-      // o número certo, mesmo digitando rápido.
-      flushSync(() => change.current(next))
-      const comma = input.value.indexOf(',')
-      input.setSelectionRange(comma, comma)
-    }
-    const node = wrapper.current
-    node?.addEventListener('beforeinput', onBeforeInput)
-    return () => node?.removeEventListener('beforeinput', onBeforeInput)
-  }, [])
+  // Focar seleciona tudo: num valor já preenchido, digitar troca em vez de somar
+  // algarismos. No próximo tick, porque o clique ainda vai posicionar o cursor.
+  const selectAll = (input: HTMLInputElement) => setTimeout(() => input.select(), 20)
 
   return (
-    // As duas casas já vêm cheias: sem selecionar tudo, digitar no fim não muda
-    // o valor. Fora do NumericFormat e no próximo tick, porque ele adia o
-    // próprio `onFocus` e reposiciona o cursor.
-    <span
-      ref={wrapper}
-      className="contents"
-      onPasteCapture={(e) => {
+    <input
+      type="text"
+      inputMode="numeric"
+      placeholder="R$ 0,00"
+      className={cn('tabular-nums', className)}
+      value={Number(value) > 0 ? formatCurrency(Number(value)) : ''}
+      onChange={(e) => {
+        const digits = e.target.value.replace(/\D/g, '').replace(/^0+/, '')
+        if (digits.length > MAX_DIGITS) return
+        onChange(digits ? (Number(digits) / 100).toFixed(2) : '')
+      }}
+      // Colado vem com vírgula ou ponto no lugar certo: vale o número, não os algarismos.
+      onPaste={(e) => {
         e.preventDefault()
-        const pasted = parseMoney(e.clipboardData.getData('text'))
-        if (pasted) onChange(pasted)
+        const pasted = Number(parseMoney(e.clipboardData.getData('text')))
+        if (pasted > 0 && pasted < 10 ** (MAX_DIGITS - 2)) onChange(pasted.toFixed(2))
       }}
-      // Clique com o mouse andando um pouco vira seleção parcial, e digitar por
-      // cima dela multiplica o valor: ao soltar, seleciona tudo de novo.
+      // O cursor fica sempre no fim: no meio, o algarismo entraria no lugar errado.
+      onSelect={(e) => {
+        const { selectionStart, selectionEnd, value: text } = e.currentTarget
+        if (selectionStart === selectionEnd && selectionEnd !== text.length) {
+          e.currentTarget.setSelectionRange(text.length, text.length)
+        }
+      }}
+      onFocus={(e) => selectAll(e.currentTarget)}
       onMouseDown={(e) => {
-        const input = e.target as HTMLInputElement
+        const input = e.currentTarget
         if (document.activeElement === input) return
-        window.addEventListener('mouseup', () => setTimeout(() => input.select(), 20), { once: true })
+        window.addEventListener('mouseup', () => selectAll(input), { once: true })
       }}
-      onFocus={(e) => {
-        const input = e.target as HTMLInputElement
-        setTimeout(() => input.select(), 20)
-      }}
-    >
-      <NumericFormat
-        value={value}
-        valueIsNumericString
-        onValueChange={(v) => onChange(v.value)}
-        thousandSeparator="."
-        decimalSeparator=","
-        prefix="R$ "
-        decimalScale={2}
-        fixedDecimalScale
-        allowNegative={false}
-        inputMode="decimal"
-        placeholder="R$ 0,00"
-        className={cn('tabular-nums', className)}
-      />
-    </span>
+    />
   )
 }
 
@@ -122,16 +70,15 @@ export interface FormField {
   label: string
   initial?: string
   /**
-   * Com opções vira select; sem `initial`, o primeiro valor é o padrão. Como
+   * Com opções vira lista de seleção; sem `initial`, o primeiro valor é o padrão. Como
    * função, muda com as outras respostas: se a escolhida sai, vale a primeira.
    */
   options?: Options | ((values: Values) => Options)
   /**
    * `money`: máscara R$; o valor sai como número cru ('1234.56').
-   * `choice`: as opções lado a lado, para poucas e curtas.
    */
-  type?: 'text' | 'date' | 'money' | 'choice'
-  /** Botão logo abaixo do campo, que recebe o que já foi digitado. */
+  type?: 'text' | 'date' | 'money'
+  /** Só em passos: botão depois das opções; recebe o que já foi digitado. */
   action?: { label: string; onClick: (values: Values) => void }
   inputMode?: 'numeric'
   /** Ocupa uma coluna só (dia, valor); o resto ocupa a linha inteira. */
@@ -160,7 +107,9 @@ export interface FormSpec {
   fields: FormField[]
   /** Já digitado antes de o modal abrir: conta como alteração, ao contrário de `initial`. */
   values?: Values
-  /** Texto embaixo dos campos, que muda com as respostas. */
+  /** Um campo por vez, começando por este; sem ele, todos juntos. */
+  step?: string
+  /** Texto embaixo dos campos, que muda com as respostas; em passos, só no último. */
   hint?: (values: Values) => string
   /** Para onde voltar ao fechar. */
   back?: FormSpec
@@ -186,10 +135,23 @@ const settle = (fields: FormField[], values: Values) =>
 const field =
   'h-10 w-full rounded-md border border-input bg-background px-3 text-base outline-none focus:ring-2 sm:text-sm focus:ring-ring/50'
 
+/** Resposta de um passo anterior, para a linha de resumo. */
+const answer = (f: FormField, values: Values) => {
+  const value = values[f.key]
+  if (f.options) return optionsOf(f, values)?.find((option) => option.value === value)?.label
+  if (f.type === 'money') return formatCurrency(Number(value))
+  // O único número no meio dos passos é o de parcelas.
+  return f.inputMode === 'numeric' ? `${value}x` : value
+}
+
+// O campo do passo, ou o primeiro do formulário, e não o X; sem campos, o Cancelar.
+const FOCUS = 'input:not([aria-hidden]), [role=combobox], [data-chosen], [data-cancel]'
+
 /**
  * Todo cadastro e todo pagamento passam por aqui: título, campos com rótulo,
  * Cancelar e confirmar. Enter confirma, Esc ou clicar fora fecha — menos com
- * algo digitado: aí só Cancelar e o X descartam.
+ * algo digitado: aí só Cancelar e o X descartam. Com `step`, vira um campo por
+ * tela: tocar numa opção já avança, e Enter continua.
  */
 export function FormModal({ spec, onClose }: { spec: FormSpec; onClose: () => void }) {
   // Na ordem dos campos: as opções de um podem depender dos anteriores.
@@ -207,6 +169,31 @@ export function FormModal({ spec, onClose }: { spec: FormSpec; onClose: () => vo
   // No próprio modal: no celular um toast cobriria Cancelar e Salvar.
   const [failure, setFailure] = useState<string | null>(null)
   const popup = useRef<HTMLDivElement>(null)
+
+  const [step, setStep] = useState(spec.step)
+  const visible = spec.fields.filter((f) => !f.hidden?.(values))
+  const index = visible.findIndex((f) => f.key === step)
+  const last = !step || index === visible.length - 1
+
+  /** Já na tela e com foco no mesmo toque: senão o iPhone não abre o teclado. */
+  const go = (key: string) => {
+    flushSync(() => setStep(key))
+    popup.current?.querySelector<HTMLElement>(FOCUS)?.focus()
+  }
+
+  /** Grava a resposta do passo e segue; ela pode mudar quais passos vêm depois. */
+  const advance = (value: string) => {
+    const current = visible[index]
+    const message = current.check?.(value)
+    if (message) {
+      setErrors({ [current.key]: message })
+      return
+    }
+    const next = settle(spec.fields, { ...values, [current.key]: value })
+    setValues(next)
+    const steps = spec.fields.filter((f) => !f.hidden?.(next))
+    go(steps[steps.findIndex((f) => f.key === current.key) + 1].key)
+  }
 
   // Dinheiro compara como número: a máscara devolve '120.00' para '120'.
   const dirty = spec.fields.some((f) =>
@@ -233,7 +220,7 @@ export function FormModal({ spec, onClose }: { spec: FormSpec; onClose: () => vo
     const [wrong] = Object.keys(found)
     if (wrong) {
       const label = popup.current?.querySelector(`[data-field="${wrong}"]`)
-      label?.querySelector<HTMLElement>('input, select')?.focus({ preventScroll: true })
+      label?.querySelector<HTMLElement>('input:not([aria-hidden]), [role=combobox]')?.focus({ preventScroll: true })
       label?.scrollIntoView({ block: 'nearest' })
       return
     }
@@ -261,10 +248,7 @@ export function FormModal({ spec, onClose }: { spec: FormSpec; onClose: () => vo
         <Dialog.Backdrop className="fixed inset-0 z-50 bg-black/50 dark:bg-black/65" />
         <Dialog.Popup
           ref={popup}
-          // O primeiro campo de preencher, e não o X; sem campos, o Cancelar.
-          initialFocus={() =>
-            popup.current?.querySelector<HTMLElement>('input:not([type=radio]), select, [data-cancel]') ?? true
-          }
+          initialFocus={() => popup.current?.querySelector<HTMLElement>(FOCUS) ?? true}
           className="fixed inset-x-0 bottom-0 z-50 mx-auto w-full max-w-md rounded-t-xl bg-popover text-popover-foreground shadow-xl dark:border dark:border-border outline-none sm:top-1/2 sm:bottom-auto sm:-translate-y-1/2 sm:rounded-xl"
         >
           {/* Cabeçalho e botões fixos: em tela baixa, ou com o teclado aberto, quem rola é o meio. */}
@@ -273,11 +257,23 @@ export function FormModal({ spec, onClose }: { spec: FormSpec; onClose: () => vo
             noValidate
             onSubmit={(e) => {
               e.preventDefault()
-              submit()
+              if (last) submit()
+              else advance(values[visible[index].key])
             }}
           >
             <div className="flex items-start justify-between gap-2 px-5">
-              <Dialog.Title className="min-w-0 break-words text-base font-semibold">{spec.title}</Dialog.Title>
+              {index > 0 && (
+                <button
+                  type="button"
+                  aria-label="Passo anterior"
+                  className="-m-3 flex size-11 shrink-0 items-center justify-center text-muted-foreground hover:text-foreground disabled:opacity-50"
+                  disabled={saving}
+                  onClick={() => go(visible[index - 1].key)}
+                >
+                  <ChevronLeft className="size-5" />
+                </button>
+              )}
+              <Dialog.Title className="mr-auto min-w-0 break-words text-base font-semibold">{spec.title}</Dialog.Title>
               <button
                 type="button"
                 aria-label="Fechar"
@@ -297,85 +293,88 @@ export function FormModal({ spec, onClose }: { spec: FormSpec; onClose: () => vo
                 </Dialog.Description>
               )}
 
+              {step && (
+                <p className="text-xs break-words text-muted-foreground tabular-nums">
+                  {[`Passo ${index + 1} de ${visible.length}`, ...visible.slice(0, index).map((f) => answer(f, values))].join(' · ')}
+                </p>
+              )}
+
               {spec.fields.length > 0 && (
                 <div className="grid grid-cols-2 gap-3">
-                  {spec.fields
-                    .filter((f) => !f.hidden?.(values))
+                  {visible
+                    .filter((f) => !step || f.key === step)
                     .map((f) =>
-                      f.type === 'choice' ? (
-                        <fieldset key={f.key} className={cn('flex min-w-0 flex-col gap-1.5', !f.half && 'col-span-2')}>
-                          <legend className="mb-1.5 text-xs font-medium text-muted-foreground">{f.label}</legend>
-                          <div className="flex h-10 rounded-md border border-input bg-background p-0.5">
-                            {optionsOf(f, values)?.map((option) => (
-                              <label
+                      step && f.options ? (
+                        <div key={f.key} role="group" aria-label={f.label} className="col-span-2 flex flex-col gap-2">
+                          <span className="text-sm font-medium">{f.label}</span>
+                          {optionsOf(f, values)?.map((option) => {
+                            const chosen = values[f.key] === option.value
+                            return (
+                              <button
                                 key={option.value}
-                                className="flex flex-1 cursor-pointer items-center justify-center rounded px-1 text-sm whitespace-nowrap text-muted-foreground has-checked:bg-primary has-checked:font-medium has-checked:text-primary-foreground has-focus-visible:ring-2 has-focus-visible:ring-ring"
+                                type="button"
+                                data-chosen={chosen || undefined}
+                                aria-pressed={chosen}
+                                className={cn(
+                                  'flex min-h-11 items-center justify-between gap-2 rounded-md border px-3 text-left text-base outline-none hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring/50 sm:text-sm',
+                                  chosen ? 'border-primary font-medium' : 'border-input',
+                                )}
+                                onClick={() => advance(option.value)}
                               >
-                                <input
-                                  type="radio"
-                                  name={f.key}
-                                  className="sr-only"
-                                  checked={values[f.key] === option.value}
-                                  onChange={() => set(f.key, option.value)}
-                                />
-                                {option.label}
-                              </label>
-                            ))}
-                          </div>
-                        </fieldset>
-                      ) : (
-                        <Fragment key={f.key}>
-                          <label data-field={f.key} className={cn('flex flex-col gap-1.5', !f.half && 'col-span-2')}>
-                            <span className="text-xs font-medium text-muted-foreground">{f.label}</span>
-                            {f.options ? (
-                              <select
-                                className={field}
-                                value={values[f.key]}
-                                onChange={(e) => set(f.key, e.target.value)}
-                              >
-                                {optionsOf(f, values)?.map((option) => (
-                                  <option key={option.value} value={option.value}>
-                                    {option.label}
-                                  </option>
-                                ))}
-                              </select>
-                            ) : f.type === 'money' ? (
-                              <MoneyInput
-                                className={field}
-                                value={values[f.key]}
-                                onChange={(value) => set(f.key, value)}
-                              />
-                            ) : (
-                              <input
-                                type={f.type ?? 'text'}
-                                inputMode={f.inputMode}
-                                className={field}
-                                value={values[f.key]}
-                                onChange={(e) => set(f.key, e.target.value)}
-                              />
-                            )}
-                            {errors[f.key] && (
-                              <span role="alert" className="text-xs text-red-600 dark:text-red-400">
-                                {errors[f.key]}
-                              </span>
-                            )}
-                          </label>
+                                <span className="min-w-0 break-words">{option.label}</span>
+                                <ChevronRight className="size-4 shrink-0 text-muted-foreground" />
+                              </button>
+                            )
+                          })}
                           {f.action && (
                             <button
                               type="button"
-                              className="min-h-11 self-end justify-self-start text-sm underline underline-offset-4 hover:no-underline sm:min-h-10"
-                              disabled={saving}
+                              className="flex min-h-11 items-center gap-2 rounded-md border border-dashed border-input px-3 text-left text-base outline-none hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring/50 sm:text-sm"
                               onClick={() => f.action!.onClick(values)}
                             >
-                              {f.action.label}
+                              <Plus className="size-4" /> {f.action.label}
                             </button>
                           )}
-                        </Fragment>
+                        </div>
+                      ) : (
+                        <label key={f.key} data-field={f.key} className={cn('flex flex-col gap-1.5', (step || !f.half) && 'col-span-2')}>
+                          <span className={step ? 'text-sm font-medium' : 'text-xs font-medium text-muted-foreground'}>{f.label}</span>
+                          {f.options ? (
+                            <Select
+                              label={f.label}
+                              className={field}
+                              value={values[f.key]}
+                              onChange={(value) => set(f.key, value)}
+                              options={optionsOf(f, values) ?? []}
+                            />
+                          ) : f.type === 'money' ? (
+                            <MoneyInput
+                              className={field}
+                              value={values[f.key]}
+                              onChange={(value) => set(f.key, value)}
+                            />
+                          ) : (
+                            <input
+                              type={f.type ?? 'text'}
+                              inputMode={f.inputMode}
+                              className={field}
+                              value={values[f.key]}
+                              onChange={(e) => set(f.key, e.target.value)}
+                              // Dia e parcelas já vêm preenchidos: digitar troca o número.
+                              onFocus={(e) => f.inputMode && e.target.select()}
+                            />
+                          )}
+                          {errors[f.key] && (
+                            <span role="alert" className="text-xs text-red-600 dark:text-red-400">
+                              {errors[f.key]}
+                            </span>
+                          )}
+                        </label>
                       ),
                     )}
                 </div>
               )}
-              {spec.hint && <p className="text-xs text-muted-foreground">{spec.hint(values)}</p>}
+              {spec.hint && last && <p className="text-xs text-muted-foreground">{spec.hint(values)}</p>}
             </div>
 
             {/* Fora da parte que rola: em tela baixa ficariam escondidos. */}
@@ -387,7 +386,7 @@ export function FormModal({ spec, onClose }: { spec: FormSpec; onClose: () => vo
 
             {held && dirty && (
               <p role="alert" className="px-5 text-xs text-amber-700 dark:text-amber-400">
-                Há alterações não salvas. Salve ou use Cancelar para descartar.
+                Há alterações não salvas. Para descartar, use o X.
               </p>
             )}
 
@@ -414,17 +413,20 @@ export function FormModal({ spec, onClose }: { spec: FormSpec; onClose: () => vo
                 >
                   Cancelar
                 </button>
+                {/* Passo de opções não tem Continuar: a escolha já avança. */}
                 <button
                   type="submit"
+                  hidden={!last && !!visible[index].options}
                   className={cn(
+                    '[&[hidden]]:hidden',
                     'flex h-11 items-center gap-1.5 rounded-md px-4 text-sm font-medium hover:opacity-90 disabled:opacity-50 sm:h-9',
                     spec.destructive ? 'bg-red-600 text-white' : 'bg-primary text-primary-foreground',
                   )}
                   disabled={saving}
                 >
-                  {!spec.destructive && <Check className="size-4" />}
+                  {!spec.destructive && last && <Check className="size-4" />}
                   {/* Excluir → Excluindo…: todo rótulo daqui é um verbo no infinitivo. */}
-                  {saving ? `${submitLabel.slice(0, -1)}ndo…` : submitLabel}
+                  {saving ? `${submitLabel.slice(0, -1)}ndo…` : last ? submitLabel : 'Continuar'}
                 </button>
               </div>
             </div>

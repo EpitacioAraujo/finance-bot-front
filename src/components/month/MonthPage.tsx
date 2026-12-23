@@ -184,33 +184,27 @@ export function MonthPage() {
     })
 
   /**
-   * Todo cadastro da lista. As respostas dizem o que gravar: "uma vez" é um
-   * lançamento; "todo mês" é uma conta, que no cartão cai sozinha na fatura.
+   * Todo cadastro da lista. As respostas dizem o que gravar: "única" é um
+   * lançamento; "mensal" é uma conta, que no cartão cai sozinha na fatura.
    * `methods` e `values` só vêm de quem volta depois de criar uma forma nova.
    */
   const addForm = ({
-    card,
-    monthly = false,
     methods = month?.paymentMethods ?? [],
     values,
   }: {
-    card?: CardGroup
-    monthly?: boolean
     methods?: MonthOutput['paymentMethods']
     values?: Record<string, string>
-  }): FormSpec => {
+  } = {}): FormSpec => {
     const isCredit = (v: Record<string, string>) =>
       methods.find((method) => method.id === v.paymentMethodId)?.kind === 'credit'
     return {
       title: 'Adicionar',
-      message: card && `Fatura do ${card.paymentMethod.description}: compras de ${shortDate(card.startDate)} a ${shortDate(card.endDate)}.`,
       values,
+      step: values ? 'paymentMethodId' : 'type',
       fields: [
         {
           key: 'type',
           label: 'Saiu ou entrou?',
-          type: 'choice',
-          half: true,
           options: [
             { value: TransactionType.Expense, label: 'Saiu' },
             { value: TransactionType.Income, label: 'Entrou' },
@@ -218,39 +212,17 @@ export function MonthPage() {
         },
         {
           key: 'repeat',
-          label: 'Repete?',
-          type: 'choice',
-          half: true,
-          initial: monthly ? 'monthly' : 'once',
+          label: 'Frequência',
           options: [
-            { value: 'once', label: 'Uma vez' },
-            { value: 'monthly', label: 'Todo mês' },
+            { value: 'once', label: 'Única' },
+            { value: 'monthly', label: 'Mensal' },
           ],
         },
         { key: 'description', label: 'Descrição', check: required('Informe a descrição') },
-        { key: 'amount', label: 'Valor', half: true, type: 'money', check: positive },
-        {
-          key: 'date',
-          label: 'Data',
-          type: 'date',
-          half: true,
-          initial: defaultDate(card ? { from: card.startDate, to: card.endDate } : range),
-          check: required('Informe a data'),
-          hidden: (v) => v.repeat === 'monthly',
-        },
-        {
-          key: 'day',
-          label: 'Dia do mês',
-          half: true,
-          initial: String(Number(today.slice(8))),
-          inputMode: 'numeric',
-          check: between(1, 31),
-          hidden: (v) => v.repeat !== 'monthly',
-        },
+        { key: 'amount', label: 'Valor', type: 'money', check: positive },
         {
           key: 'paymentMethodId',
           label: 'Forma de pagamento',
-          initial: card?.paymentMethod.id,
           // Fora do cartão primeiro: é o padrão. Dinheiro que entra não cai em fatura.
           options: (v) =>
             [
@@ -259,24 +231,40 @@ export function MonthPage() {
             ].map((method) => ({ value: method.id, label: method.description })),
           check: required('Crie uma forma de pagamento que não seja cartão de crédito'),
           action: {
-            label: '+ Nova forma',
+            label: 'Nova forma de pagamento',
             onClick: (typed) =>
               setForm({
                 ...newMethod((method) =>
-                  addForm({ card, monthly, methods: [...methods, method], values: { ...typed, paymentMethodId: method.id } }),
+                  addForm({ methods: [...methods, method], values: { ...typed, paymentMethodId: method.id } }),
                 ),
-                back: addForm({ card, monthly, methods, values: typed }),
+                back: addForm({ methods, values: typed }),
               }),
           },
         },
         {
           key: 'installments',
           label: 'Parcelas',
-          half: true,
           initial: '1',
           inputMode: 'numeric',
           check: between(1, 99),
           hidden: (v) => v.repeat === 'monthly' || !isCredit(v),
+        },
+        // Por último: é o passo que quase sempre fica como veio.
+        {
+          key: 'date',
+          label: 'Data',
+          type: 'date',
+          initial: defaultDate(range),
+          check: required('Informe a data'),
+          hidden: (v) => v.repeat === 'monthly',
+        },
+        {
+          key: 'day',
+          label: 'Dia do mês',
+          initial: String(Number(today.slice(8))),
+          inputMode: 'numeric',
+          check: between(1, 31),
+          hidden: (v) => v.repeat !== 'monthly',
         },
       ],
       hint: (v) =>
@@ -340,11 +328,11 @@ export function MonthPage() {
   })
 
   /** Sem nenhuma forma não há o que preencher: começa por ela. */
-  const add = (options: { card?: CardGroup; monthly?: boolean } = {}) =>
+  const add = () =>
     setForm(
       month?.paymentMethods.length === 0
         ? newMethod((method) => addForm({ methods: [method] }))
-        : addForm(options),
+        : addForm(),
     )
 
   /** O valor do mês pode vir diferente do previsto: o pagamento grava o real. */
@@ -749,18 +737,8 @@ export function MonthPage() {
           </button>
           <span className="whitespace-nowrap px-1.5 text-right font-medium tabular-nums lg:w-28">{formatCurrency(c.total)}</span>
           <span className="text-right max-lg:hidden lg:w-28">{badge}</span>
-          <span className="flex" onClick={(e) => e.stopPropagation()}>
-            <Button
-              variant="ghost"
-              size="icon-xs"
-              className="max-lg:size-11"
-              aria-label={`Adicionar em ${c.paymentMethod.description}`}
-              title={`Adicionar em ${c.paymentMethod.description}`}
-              onClick={() => add({ card: c })}
-            >
-              <Plus className="size-3.5" />
-            </Button>
-          </span>
+          {/* Vaga do × das outras linhas, para os valores ficarem na mesma coluna. */}
+          <span className="w-6 max-lg:hidden" />
         </div>
         {open && (
           <div className="ml-5 border-l border-border pl-3">
@@ -777,9 +755,6 @@ export function MonthPage() {
               'Nada nesta fatura.',
             )}
             <div className="flex flex-wrap gap-1 py-1">
-              <Button variant="ghost" size="xs" className="max-lg:h-10" onClick={() => add({ card: c, monthly: true })}>
-                <Plus className="size-3.5" /> Recorrência
-              </Button>
               <Button variant="ghost" size="xs" className="max-lg:h-10" onClick={() => renameCard(c)}>
                 <Pencil className="size-3.5" /> Renomear cartão
               </Button>

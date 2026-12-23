@@ -3,6 +3,7 @@ import { Link, Navigate } from 'react-router-dom'
 import { ArrowLeft, Plus } from 'lucide-react'
 import { toast } from 'sonner'
 import { Button, buttonVariants } from '@/components/ui/button'
+import { Select } from '@/components/ui/select'
 import { FormModal, required, type FormSpec } from '@/components/month/SheetCells'
 import { createAdminUser, listAdminUsers, setUserActive, setUserRole } from '@/api/users'
 import { brazilianPhone } from '@/lib/format'
@@ -114,15 +115,16 @@ export function AdminUsersPage() {
 
   const roleControl = (user: AdminUser) =>
     me?.role === 'super_admin' && canEdit(user) ? (
-      <select
-        aria-label={`Papel de ${user.name}`}
-        className="h-11 rounded-md border border-input bg-background px-2 text-base md:h-8 md:text-sm"
+      <Select
+        label={`Papel de ${user.name}`}
+        className="h-11 min-w-28 rounded-md border border-input bg-background px-2 text-base md:h-8 md:text-sm"
         value={user.role}
-        onChange={(e) => changeRole(user, e.target.value as 'user' | 'admin')}
-      >
-        <option value="user">{ROLE_LABEL.user}</option>
-        <option value="admin">{ROLE_LABEL.admin}</option>
-      </select>
+        onChange={(role) => changeRole(user, role as 'user' | 'admin')}
+        options={[
+          { value: 'user', label: ROLE_LABEL.user },
+          { value: 'admin', label: ROLE_LABEL.admin },
+        ]}
+      />
     ) : (
       ROLE_LABEL[user.role]
     )
