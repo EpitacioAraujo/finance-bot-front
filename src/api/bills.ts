@@ -8,6 +8,8 @@ export function createBill(data: {
   frequency: 'monthly'
   dueDay: number
   paymentMethodId: string
+  /** O plano em que ela começa. */
+  month: string
 }): Promise<void> {
   return post('/bills', data)
 }

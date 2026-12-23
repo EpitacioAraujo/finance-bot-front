@@ -17,17 +17,15 @@ export function competenciaAtual(): string {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`
 }
 
-/** O backend recebe janela [from, to]; a UI escolhe o mês. */
-export function monthRange(month: string): { from: string; to: string } {
-  const [year, monthNum] = month.split('-').map(Number)
-  const lastDay = new Date(Date.UTC(year, monthNum, 0)).getUTCDate()
-  return { from: `${month}-01`, to: `${month}-${String(lastDay).padStart(2, '0')}` }
-}
-
 /** Soma meses a um 'YYYY-MM'. */
 export function shiftMonth(month: string, delta: number): string {
   const [year, monthNum] = month.split('-').map(Number)
   return new Date(Date.UTC(year, monthNum - 1 + delta, 1)).toISOString().slice(0, 7)
+}
+
+/** 'YYYY-MM' → 'janeiro'. */
+export function monthName(month: string): string {
+  return new Date(`${month}-01T00:00:00Z`).toLocaleDateString('pt-BR', { month: 'long', timeZone: 'UTC' })
 }
 
 /** 'YYYY-MM' → 'jan/2027'. */
